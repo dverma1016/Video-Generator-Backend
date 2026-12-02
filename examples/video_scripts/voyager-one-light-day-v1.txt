@@ -1,0 +1,117 @@
+TITLE: Voyager 1 अब पृथ्वी से एक Light-Day दूर है
+FORMAT: long
+TITLE_HINDI: वॉयजर वन अब पृथ्वी से एक प्रकाश-दिन दूर है
+MOOD: epic
+SETTING: Earth, NASA control rooms, outer planets and deep interstellar space from 1977 to November 2026, cinematic realistic archival-science look, deep navy space, warm golden highlights
+HEALTH: no
+
+OBJECTS:
+- वॉयजर वन = Voyager 1 | spacecraft | a white 3.7-metre parabolic dish antenna on a ten-sided silver body, long magnetometer boom, three black cylinder radioisotope generators on a separate boom; no wings, no solar panels | photo: nasa:PIA14111
+- गोल्डन रिकॉर्ड = Voyager Golden Record | phonograph record | a twelve-inch gold-plated copper disc inside a square golden protective aluminium cover, engraved scientific symbols and a cartridge attached beside it | photo: nasa:PIA14111
+
+## चौबीस घंटे दूर | mood=dark
+आज पृथ्वी ने अपनी सबसे दूर भेजी मशीन की आवाज़ खो दी है। || picture: Voyager 1 alone in black interstellar space, its white antenna dish faintly lit by the distant Sun || voice: hushed, serious
+वह पूरी तरह चुप नहीं है, लेकिन उसका डेटा आना बंद है। || picture: a dim radio carrier waveform reaching a large Deep Space Network antenna at night
+चौदह नवंबर को वॉयजर वन ने अचानक जानकारी भेजना रोक दिया था। || picture: NASA mission control monitors showing an interrupted telemetry stream, worried engineers in the room
+धरती को अब भी उसका बेहद कमजोर कैरियर सिग्नल मिल रहा है।
+इसका मतलब मशीन शायद जीवित है, पर बोल नहीं पा रही है। || voice: tense, restrained
+और समस्या समझने के लिए इंजीनियर तुरंत सवाल भी नहीं पूछ सकते हैं।
+क्योंकि एक कमांड को वहाँ पहुँचने में पूरे चौबीस घंटे लगते हैं।
+फिर उत्तर को पृथ्वी तक लौटने में चौबीस घंटे और लगेंगे।
+! इंसान की बनाई पहली चीज़ अब हमसे एक लाइट-डे दूर है। || picture: tiny Voyager 1 against a vast star field, Earth shown as a distant blue point far behind || voice: awestruck, low
+लेकिन यह बूढ़ी मशीन वहाँ पहुँची कैसे, कहानी उन्नीस सौ सतहत्तर से शुरू होती है।
+
+## एक सौ छिहत्तर साल का मौका | mood=epic
+उस समय बाहरी ग्रह एक दुर्लभ ज्यामितीय क्रम में आ रहे थे।
+ऐसा अनुकूल मौका लगभग एक सौ छिहत्तर साल में आता है।
+हर ग्रह की ग्रैविटी अगले ग्रह तक पहुँचने की रफ्तार दे सकती थी। || picture: Voyager spacecraft slingshotting past a giant planet, curved path through space with no written labels
+वैज्ञानिकों ने इसे बाहरी ग्रहों का ग्रैंड टूर बनाने का सपना देखा।
+बीस अगस्त को वॉयजर टू पहले अंतरिक्ष में रवाना हुआ था।
+लेकिन पाँच सितंबर को निकले वॉयजर वन का रास्ता ज्यादा तेज था। || picture: Titan-Centaur rocket launching Voyager 1 from Cape Canaveral in 1977, bright flame and smoke
+इसीलिए बाद में लॉन्च होकर भी उसे वॉयजर वन नाम मिला था।
+सिर्फ सात सौ बाईस किलो की मशीन में ग्यारह वैज्ञानिक उपकरण थे।
+उसके पास सोलर पैनल नहीं, तीन रेडियोआइसोटोप जनरेटर लगाए गए थे। || picture: close view of Voyager 1 spacecraft with its three black cylindrical power generators extended on a boom
+उनमें प्लूटोनियम की गर्मी बिजली में बदलकर मिशन को जिंदा रखती थी।
+कंप्यूटर आज के साधारण फोन से बेहद कमजोर थे, पर भरोसेमंद थे।
+और उसकी सबसे बड़ी ताकत रफ्तार नहीं, सही समय पर सही रास्ता था।
+
+## बृहस्पति का जिंदा चाँद | mood=epic
+मार्च उन्नीस सौ उन्यासी में वॉयजर वन बृहस्पति के पास पहुँचा।
+तब तक इंसान ने इस विशाल दुनिया को केवल दूर से देखा था।
+वॉयजर ने बृहस्पति और उसके चाँदों की हजारों तस्वीरें भेजीं। || picture: Voyager 1 flying above Jupiter's swirling cloud bands with several moons in the distance
+उसने बृहस्पति के चारों ओर एक पतली अनदेखी रिंग खोजी थी।
+साथ ही थीबी और मेटिस नाम के दो छोटे चाँद मिले।
+लेकिन सबसे बड़ा सरप्राइज बृहस्पति का चाँद आयो लेकर आया था।
+तस्वीर में आयो की सतह से एक विशाल बादल उठता दिखा। || picture: close view of Io with a huge volcanic plume rising above its curved horizon
+पहले उसे दूसरे चाँद का किनारा समझा गया, फिर सच खुला।
+! वह बादल एक सक्रिय ज्वालामुखी का विस्फोट था। || voice: amazed, emphatic
+पृथ्वी के बाहर पहली बार सक्रिय ज्वालामुखी साफ दिखाई दिए थे।
+बृहस्पति की ग्रैविटी ने मशीन को अगली मंजिल की ओर मोड़ दिया।
+अब सामने शनि था, जहाँ एक कठिन फैसला उसका भविष्य बदलने वाला था।
+
+## टाइटन के लिए छोड़ा गया रास्ता | mood=dark
+नवंबर उन्नीस सौ अस्सी में वॉयजर वन शनि के पास पहुँचा।
+उसकी तस्वीरों ने शनि की रिंगों को हजारों पतली रिंगलेट्स में बाँट दिया। || picture: Saturn filling the frame with thousands of fine ring structures visible in golden sunlight
+मिशन का सबसे कीमती निशाना शनि का सबसे बड़ा चाँद टाइटन था।
+वैज्ञानिक जानना चाहते थे कि उसके नारंगी पर्दे के नीचे क्या है।
+वॉयजर टाइटन के केंद्र से लगभग छह हजार पाँच सौ किलोमीटर दूर गुजरा। || picture: Voyager 1 passing close above Titan's hazy orange atmosphere, Saturn distant behind
+उसने दिखाया कि टाइटन के पास घना नाइट्रोजन वाला वातावरण है।
+लेकिन इस नजदीकी फ्लाइबाई की एक बड़ी कीमत भी थी।
+टाइटन और शनि की ग्रैविटी ने वॉयजर का रास्ता ऊपर मोड़ दिया।
+अब वह यूरेनस या नेपच्यून की तरफ नहीं जा सकता था।
+! टाइटन को देखने का फैसला उसे हमेशा के लिए ग्रहों से दूर ले गया। || voice: reflective, dramatic
+उसका ग्रैंड टूर खत्म हुआ, लेकिन असली लंबी यात्रा तभी शुरू हुई।
+
+## आखिरी तस्वीर और धरती का संदेश | mood=calm
+चौदह फरवरी उन्नीस सौ नब्बे को कैमरे आखिरी बार पीछे मुड़े।
+लगभग छह अरब किलोमीटर दूर से उसने अपने सौरमंडल का परिवार देखा। || picture: Voyager 1 looking back toward the tiny Sun and scattered planets from the edge of the solar system
+उसी तस्वीरों में पृथ्वी नीली रोशनी का बेहद छोटा बिंदु थी।
+यह प्रसिद्ध तस्वीर बाद में पेल ब्लू डॉट कहलायी थी। || picture: a tiny pale blue Earth suspended inside a faint sunbeam in deep black space
+उसके बाद बिजली बचाने के लिए वॉयजर के कैमरे बंद कर दिए गए।
+मगर मशीन अपने साथ पृथ्वी की एक अलग तस्वीर लेकर चल रही है।
+उसके शरीर पर बारह इंच का सोने की परत वाला रिकॉर्ड लगा है। || picture: close-up of the Golden Record mounted on Voyager, engraved cover glowing in sunlight
+गोल्डन रिकॉर्ड में एक सौ पंद्रह तस्वीरें एनालॉग रूप में रखी हैं।
+उसमें हवा, समुद्र, पक्षियों, व्हेल और इंसानी जीवन की आवाजें हैं।
+पचपन भाषाओं में अभिवादन और अलग संस्कृतियों का संगीत भी है।
+! वॉयजर सिर्फ वैज्ञानिक मशीन नहीं, पृथ्वी का बोतल में बंद संदेश है। || voice: warm, awestruck
+शायद कोई इसे कभी न पाए, फिर भी संदेश भेजना जरूरी लगा।
+
+## सूरज की सीमा के पार | mood=epic
+ग्रह पीछे छूटने के बाद वॉयजर ने सूरज की अदृश्य सीमा खोजनी शुरू की।
+सूरज से निकले कण पूरे सौरमंडल के चारों ओर बुलबुला बनाते हैं।
+इस सुरक्षात्मक बुलबुले को हीलियोस्फीयर कहा जाता है।
+बाहर हमारी आकाशगंगा के कण और चुंबकीय क्षेत्र हावी होते हैं।
+अगस्त दो हजार बारह में वॉयजर ने यह सीमा पार कर ली। || picture: Voyager 1 crossing the glowing boundary of the heliosphere into dark interstellar space
+वह इंटरस्टेलर स्पेस में पहुँची पहली इंसानी मशीन बन गई थी।
+लेकिन इसका मतलब यह नहीं कि वह पूरा सौरमंडल छोड़ चुकी है।
+सूरज का गुरुत्व और बहुत दूर तक फैला हुआ माना जाता है।
+वॉयजर लगभग इकसठ हजार किलोमीटर प्रति घंटे से आगे बढ़ रहा है।
+फिर भी किसी दूसरे तारा-तंत्र के पास पहुँचने में हजारों साल लगेंगे।
+उसके परमाणु जनरेटर हर साल थोड़ा कम बिजली बनाते जाते हैं।
+इसलिए इंजीनियर एक-एक उपकरण बंद करके उसकी जिंदगी बढ़ा रहे हैं।
+
+## एक लाइट-डे और टूटती आवाज़ | mood=dark
+फरवरी दो हजार पच्चीस में कॉस्मिक रे उपकरण बंद किया गया था।
+अप्रैल दो हजार छब्बीस में लो-एनर्जी पार्टिकल उपकरण भी बंद हुआ।
+अब मैग्नेटोमीटर और प्लाज्मा वेव सिस्टम ही काम कर रहे थे।
+एक चुंबकीय क्षेत्र मापता है, दूसरा प्लाज्मा की तरंगें सुनता है।
+फिर अक्टूबर में वॉयजर से लगभग अड़तालीस घंटे संपर्क टूट गया।
+वह अपने आप लौटा, लेकिन चौदह नवंबर को डेटा फिर रुक गया।
+इंजीनियर जाँच रहे हैं कि दोनों घटनाओं के बीच कोई संबंध है या नहीं।
+इसके बावजूद उसका कैरियर सिग्नल बताता है कि ट्रांसमीटर अभी चल रहा है।
+अठारह नवंबर दो हजार छब्बीस को उसने नया रिकॉर्ड बनाया।
+वह लगभग पच्चीस अरब नौ सौ करोड़ किलोमीटर दूर पहुँच गया।
+! इतनी दूरी प्रकाश एक दिन में तय करता है, वॉयजर को उनचास साल लगे। || picture: Voyager 1 at one light-day distance, a single golden radio wave stretching back toward a tiny Earth || voice: slow, profound
+उसका संदेश सुनने के लिए धरती पर विशाल रेडियो एंटेना लगातार जागते हैं।
+
+## जब आखिरी सिग्नल बुझ जाएगा | mood=calm
+एक दिन बिजली इतनी कम होगी कि वॉयजर का ट्रांसमीटर शांत हो जाएगा।
+शायद उससे पहले इंजीनियर मौजूदा समस्या ठीक करके डेटा वापस ले आएँ।
+और शायद उसका आखिरी सिग्नल किसी बिना चेतावनी वाली रात खो जाए।
+लेकिन मशीन का सफर उस आखिरी सिग्नल के साथ खत्म नहीं होगा।
+वह अंधेरे में चलता गोल्डन रिकॉर्ड अपने साथ लेकर आगे बढ़ता रहेगा। || picture: silent Voyager 1 drifting through dense stars, Golden Record catching one last ray of sunlight
+धरती बदल जाएगी, भाषाएँ बदलेंगी, और आज के शहर मिट सकते हैं।
+फिर भी अंतरिक्ष में हमारी आवाजें, तस्वीरें और संगीत सुरक्षित चलते रहेंगे।
+वॉयजर का सबसे बड़ा रिकॉर्ड दूरी नहीं, इंसानी उम्मीद है।
+! हमने उसे इसलिए नहीं भेजा कि कोई जरूर सुनेगा। || voice: warm, intimate
+हमने उसे इसलिए भेजा, क्योंकि हम ब्रह्मांड से बात करना चाहते थे। || picture: Earth as a pale blue point while Voyager 1 continues toward a vast field of stars || voice: quiet, hopeful

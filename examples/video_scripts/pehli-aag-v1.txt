@@ -1,0 +1,29 @@
+TITLE: पहली आग इंसान ने बनाई नहीं थी
+FORMAT: short
+HOOK_TITLE: आग पकड़ी गई थी
+TITLE_HINDI: पहली आग इंसान ने बनाई नहीं थी
+MOOD: epic
+SETTING: Prehistoric African savanna and woodland, thousands of years ago, dusk and night, warm firelight against deep blue darkness, simple early humans in animal-skin wraps
+HEALTH: no
+
+## Hook | mood=epic
+पहले इंसान ने आग बनाई नहीं थी, उसे पकड़ा था। || picture: a lone early human with a wary face standing at the edge of a dark savanna, a burning tree glowing far behind him || voice: hushed and amazed
+! वह आग आसमान से बिजली बनकर नीचे गिरी थी। || picture: a huge lightning bolt striking a dry tree on a night savanna, the tree bursting into flames || voice: sudden, awestruck
+
+## Kahani | mood=dark
+एक रात सूखे जंगल में बिजली गिरी और पेड़ जल उठा। || picture: a dry woodland at night with flames racing up the trees, orange sparks flying into the sky
+बाकी जानवर डरकर भागे, पर पुरखे दूर खड़े देखते रहे। || picture: antelopes and zebras fleeing across a plain while a small group of early humans watches from a rock, fire glowing behind them
+शायद किसी ने हिम्मत की और जलती हुई टहनी उठा ली। || picture: a brave early human with a trembling hand lifting a burning branch from the ground, fire lighting his tense face || voice: tense, then daring
+रिसर्चर मानते हैं कि लोग ऐसी आग को ज़िंदा रखते थे। || picture: a small group of early humans guarding a small campfire at night, one adding dry grass to it
+उसके पास ठंड कम लगती थी और अँधेरा डरावना नहीं रहता था। || picture: a family of early humans sitting close around a campfire under a starry sky, faces warm and relaxed || voice: warm and calm
+पका हुआ माँस नरम होता था और पचाने में आसान भी। || picture: close view of an early human tearing a piece of roasted meat held over glowing coals, steam rising, a happy surprised face
+
+## Mod | mood=epic
+पर सबसे बड़ी चिंता थी कि आग बुझ गई तो क्या होगा। || picture: a worried early human staring at a few dying embers in the rain, a cold dark forest around him || voice: anxious, low
+बहुत लंबे इंतज़ार के बाद किसी ने पत्थर रगड़कर आग बनाई। || picture: close-up of two early human hands striking stones together, a bright spark landing on dry grass
+! अब आग आसमान की मोहताज नहीं थी, वह इंसान के हाथ में थी। || picture: an early human proudly holding up a small flame he made himself, a sunrise over the savanna behind him || voice: proud, triumphant
+
+## Ant | mood=calm
+यह सब कब हुआ, इस पर रिसर्चर आज भी एकमत नहीं हैं। || picture: an archaeologist brushing dust off ancient charred stones inside a cave, warm lamp light
+पर उसी दिन से इंसान की कहानी हमेशा के लिए बदल गई। || picture: a long line of early humans walking across a golden plain at sunset carrying a glowing torch
+आज आपके घर का चूल्हा उसी पुरानी हिम्मत की निशानी है। || picture: a modern Indian kitchen at dusk, a blue gas flame under a pot, a woman smiling at it, warm light || voice: warm, thoughtful

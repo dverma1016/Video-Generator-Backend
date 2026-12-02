@@ -1,0 +1,29 @@
+TITLE: रोबोट अब वीडियो देखकर सीख रहा है
+FORMAT: short
+HOOK_TITLE: रोबोट ने वीडियो से सीखा
+TITLE_HINDI: रोबोट अब वीडियो देखकर सीख रहा है
+MOOD: epic
+SETTING: A bright, clean, near-future robotics lab and everyday places like a kitchen and a small snack stand, cool blue and warm white light, friendly cinematic look, no brand logos and no readable text
+HEALTH: no
+
+## Hook | mood=light
+अब रोबोट इंसानों की वीडियो देखकर नया काम सीख रहे हैं। || picture: a small silver humanoid robot standing beside a person at a sunny kitchen counter, watching the person's hands closely with a curious head tilt || voice: curious, hushed
+! एनविडिया का दावा है, पाँच बार दिखाने पर पंचानवे प्रतिशत सफलता। || picture: a robotic hand and a human hand side by side holding the same small wooden block, warm lab light, sharp focus on both hands || voice: amazed, building
+
+## कहानी | mood=epic
+नौ नवंबर को एनविडिया ने ग्रूट टू नाम का मॉडल दिखाया। || picture: a large conference hall in Austin Texas, a presenter on a stage with a glowing robot silhouette behind them, audience faces lit by the stage light
+उसने इंसानी नज़र वाली चार लाख घंटे से ज़्यादा वीडियो देखीं। || picture: a person wearing a small head-mounted camera chopping vegetables in a sunny kitchen, seen from the side
+यानी वही नज़ारा, जो काम करते हुए इंसान को दिखता है। || picture: first-person view over a person's own hands tying a parcel with string, hands large in the foreground, soft background blur
+
+## परीक्षा | mood=dark
+बिना सिखाए नए पचास कामों पर औसतन चालीस प्रतिशत सफलता मिली। || picture: a robot arm hesitating above a table of unfamiliar objects, a cup, a funnel and a toy truck, its pose puzzled and unsure || voice: honest, slightly deflated
+फिर पाँच नमूने और तीस मिनट की ट्रेनिंग दी गई। || picture: a technician demonstrating a small task by hand while a robot arm watches, one glowing computer tower under the desk, calm lab evening light
+! चुने हुए कामों पर औसत सफलता पंचानवे प्रतिशत तक पहुँची। || picture: a robot arm placing an object perfectly into a box while lab staff smile and quietly celebrate, bright hopeful light || voice: proud, rising
+
+## असली दुनिया | mood=light
+इंसान जैसे रोबोट ने अड़तालीस में से अड़तालीस बार पॉपकॉर्न परोसा। || picture: a humanoid robot behind a small popcorn counter handing a full paper cup to a smiling customer, warm glowing snack stand light || voice: playful, amused
+मेज़ से अलग-अलग चीज़ें हटाने में तिरानवे प्रतिशत बार सफल रहा। || picture: a humanoid robot clearing a messy table of cups, toys and bottles into a bin, wide shot from a low angle
+
+## अंत | mood=calm
+ध्यान रहे, ये नतीजे एनविडिया की अपनी जाँच के हैं। || picture: a researcher sitting at a desk at night with a thoughtful face, a robot standing quietly behind her in the dim lab || voice: calm, careful
+सच निकला तो रोबोट को सिखाना कहीं आसान हो जाएगा। || picture: a small robot and a child sitting together on a floor in warm morning light, the robot copying the child stacking wooden blocks || voice: warm, thoughtful

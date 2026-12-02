@@ -1,0 +1,54 @@
+# Secrets and machine-local configuration
+.env
+.env.*
+!.env.example
+!**/.env.example
+*.pem
+*.key
+
+# Python environments, caches and test/coverage output
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Local databases and SQLite sidecar files
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+/data/api_quota_usage.json
+
+
+# Generated application output: videos, audio, images, scripts and caches
+/output/
+
+# Heavy assets (music, sfx, fonts, BINK images, branding) live in studio_assets/ and never go to Git:
+# BINK comes from Supabase Storage; the rest stays on the creator's machine.
+/studio_assets/
+/assets/
+
+# Logs, temporary files and editor/OS metadata
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+~$*
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/

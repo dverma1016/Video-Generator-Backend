@@ -1,0 +1,71 @@
+TITLE: Lust Is Killing You: यह तुम्हारा दिमाग़ कैसे खा रही है
+FORMAT: long
+TITLE_HINDI: वासना तुम्हें अंदर से कैसे खा रही है
+MOOD: dark
+SETTING: Modern urban India, a small rented bedroom at night lit only by a blue phone glow, then dawn streets and parks in warm golden light, cinematic and moody, deep navy shadows with amber highlights
+HEALTH: yes
+
+CHARACTERS:
+- रोहन = Rohan | male | young | a 24-year-old Indian man, short black hair, light stubble, tired dark eyes, grey cotton hoodie and blue jeans, slim build
+
+## रात के दो बजे | mood=dark
+रात के दो बजे हैं, और रोहन की आँखें फ़ोन की रोशनी में जल रही हैं। || picture: Rohan sitting up in a dark rented bedroom, his tired face lit only by cold blue phone light || voice: hushed, tense
+उसे पता है कि सुबह जल्दी उठना है, फिर भी उँगली रुकती नहीं। || picture: close view of Rohan's thumb scrolling on a phone in the dark, blurred colourful tiles sliding past
+! यह मज़ा नहीं है, यह तुम्हारे दिमाग़ का बिछाया हुआ जाल है। || picture: Rohan's tired face half in shadow, behind him a faint glowing web of tangled light lines like neurons, a trap closing in || voice: low, serious
+आज देखेंगे कि वासना तुम्हें अंदर से कैसे खोखला करती है। || picture: a lone figure standing in a dark room, a bright hollow shape of light inside his chest, slow cinematic push in
+
+## दिमाग़ का असली खेल | mood=dark
+ज़्यादातर लोग सोचते हैं कि डोपामिन का मतलब मज़ा होता है। || picture: a simple glowing human brain in a dark studio, golden lights drifting through it, calm and curious
+पर रिसर्चर बताते हैं कि डोपामिन मज़े की नहीं, चाहत की आग है। || picture: a glowing brain where one region burns like a small bonfire, orange sparks rising || voice: curious, a little ominous
+यानी दिमाग़ तुम्हें खींचता रहता है, चाहे अंदर मज़ा बचा हो या नहीं। || picture: Rohan being pulled forward by a glowing rope of light around his chest, his feet dragging on the floor
+! इसी वजह से लोग उस चीज़ की तरफ़ भागते हैं जो अब ख़ुशी भी नहीं देती। || picture: Rohan running down a long dark corridor toward a dim flickering light, his face empty and exhausted || voice: stunned, low
+और यह चाहत जितनी बार पूरी होती है, उतनी गहरी होती जाती है। || picture: a thin crack in a stone wall slowly widening into a deep dark gap, close view
+
+## अंतहीन स्क्रॉल | mood=dark
+पहले किसी का साथ पाने के लिए बातें करनी पड़ती थीं, रिश्ता बनाना पड़ता था। || picture: two young Indian people laughing over tea at a roadside stall in warm evening light || voice: warm
+आज एक स्क्रीन है, और हर बार एक नया चेहरा सामने आ जाता है। || picture: a phone held in a dark hand, an endless stream of blurred colourful cards sliding upward without end
+जानवरों पर हुई रिसर्च में दिखा कि नयापन मिलते ही दिमाग़ फिर जाग उठता है। || picture: a laboratory rat looking up alert at a new glowing object placed in its cage, soft lab light
+स्क्रीन हर सेकंड नयापन देती है, इसलिए दिमाग़ कभी तृप्त नहीं होता। || picture: a glowing brain trying to drink from a glass that refills endlessly and spills over, dark background
+रिसर्चर मानते हैं कि तेज़ उत्तेजना बार-बार मिले तो संवेदना घटने लगती है। || picture: a bright volume dial turned to its maximum, its light slowly dimming, close view || voice: serious
+फिर असली ज़िंदगी की छोटी ख़ुशियाँ भी फीकी और बेरंग लगने लगती हैं। || picture: Rohan at a sunny family lunch table looking blankly at his plate while everyone around him laughs, the colours washed grey
+
+## वासना तुमसे क्या छीनती है | mood=dark
+सबसे पहले नींद जाती है, क्योंकि रात की स्क्रीन दिमाग़ को जगाए रखती है। || picture: a clock showing the small hours on a bedside table, Rohan awake staring at the ceiling, blue light on his face
+नींद कम हुई तो अगले दिन ध्यान, मूड और फ़ैसले, सब कमज़ोर पड़ जाते हैं। || picture: Rohan at an office desk in daylight, head heavy, eyes half closed, a screen of work blurred in front of him
+दूसरी चीज़ ध्यान है, क्योंकि दिमाग़ तुरंत इनाम का आदी होने लगता है। || picture: a restless hand tapping on a closed book while the other hand reaches for a glowing phone
+फिर किताब, काम और पढ़ाई जैसी धीमी चीज़ें उबाऊ लगने लगती हैं। || picture: an untouched stack of books gathering dust on a desk, a window with soft afternoon light beside it
+तीसरी चीज़ आत्मसम्मान है, क्योंकि हर बार के बाद पछतावा पीछे-पीछे आता है। || picture: Rohan sitting on the edge of his bed with his head in his hands at dawn, grey light through the curtain || voice: heavy, quiet
+उस पछतावे को दबाने के लिए आदमी फिर वही रास्ता पकड़ लेता है। || picture: Rohan's hand reaching for the glowing phone again in a dark room, his face tense
+! चाहत, इनाम, पछतावा और फिर चाहत, यह एक चक्र है जो घूमता ही रहता है। || picture: a huge dark circular loop of light turning slowly with a tiny human figure trapped walking inside it || voice: stunned, low
+कई लोग बताते हैं कि इसके बाद असली रिश्ते भी उन्हें फीके लगने लगते हैं। || picture: a young woman waiting alone at a cafe table with two cups of tea, looking at the empty chair in front of her
+
+## गीता की सीढ़ी | mood=epic
+यह बात नई नहीं है, गीता में इसकी पूरी सीढ़ी लिखी हुई है। || picture: an ancient palm-leaf manuscript glowing softly on a wooden stand in a quiet temple library, warm lamp light || voice: calm, reverent
+वहाँ कहा गया है कि बार-बार किसी चीज़ का ध्यान करने से उससे लगाव पैदा होता है। || picture: a man in simple clothes staring at a glowing flame, the flame growing bigger in his eyes
+लगाव से कामना जन्म लेती है, और कामना रुके तो क्रोध उठता है। || picture: a clay lamp flame turning into a wild red fire, sparks flying in the dark
+क्रोध से मोह पैदा होता है, और मोह से याददाश्त धुँधली हो जाती है। || picture: a man walking through thick fog, his own footprints fading behind him
+! याददाश्त धुँधली हुई तो बुद्धि का नाश होता है, और बुद्धि का नाश ही असली मौत है। || picture: a lone man standing at the edge of a dark cliff at dusk with his back to us, a faint broken lamp glowing in his hand || voice: slow, grave
+हज़ारों साल पुराना यह नक्शा आज के डोपामिन चक्र से हूबहू मिलता है। || picture: an old hand-drawn staircase blueprint on parchment glowing and morphing into a modern brain scan image, split view
+
+## ईमानदार सच | mood=calm
+अब एक ज़रूरी बात, इच्छा होना न ग़लत है, न कोई बीमारी। || picture: Rohan sitting calmly on a park bench in morning light, relaxed shoulders, trees around him || voice: warm, reassuring
+समस्या तब शुरू होती है जब इच्छा तुम्हें चलाने लगे और तुम उसे नहीं। || picture: a rider being dragged behind a runaway horse across a dusty field, reins slipping from his hands
+विश्व स्वास्थ्य संगठन ने बेक़ाबू व्यवहार को इम्पल्स कंट्रोल की समस्या की श्रेणी में रखा है। || picture: a doctor in a calm clinic listening carefully to a young patient, notes on a clipboard
+फिर भी इसे लत कहा जाए या नहीं, इस पर रिसर्चर आज भी बँटे हुए हैं। || picture: two scientists in a university lab looking at a brain scan on a screen, one nodding, one shaking his head
+
+## बाहर निकलने का रास्ता | mood=light
+अब सवाल यह है कि इस जाल से बाहर कैसे निकला जाए। || picture: Rohan standing at the doorway of his dark room looking toward bright morning light outside the corridor window || voice: hopeful
+पहला नियम, चाहत की लहर कुछ ही मिनटों में चढ़ती है और फिर उतरने लगती है। || picture: a gentle ocean wave rising and then falling back on a calm beach at sunrise, wide shot
+उस वक़्त उससे लड़ो मत, बस उठो, ठंडा पानी पियो और बाहर टहल आओ। || picture: Rohan drinking cold water from a steel glass at a kitchen window then stepping out on the balcony into cool night air
+दूसरा नियम, फ़ोन को बिस्तर से दूर रखो, क्योंकि माहौल इच्छाशक्ति से ज़्यादा ताक़तवर होता है। || picture: a phone charging on a shelf across the room, an empty bed with a book and a glass of water beside it
+तीसरा नियम, ख़ाली घड़ियाँ भर दो, कसरत, किताब या दोस्तों से बातचीत के साथ। || picture: Rohan and two friends laughing on a cricket ground at golden hour, a book bag lying on the grass
+! चौथा नियम, पछतावे में मत डूबो, क्योंकि शर्म वही चक्र दोबारा चला देती है। || picture: a heavy chain breaking link by link in slow motion, golden light spilling through the gap || voice: firm, encouraging
+और अगर यह सब ज़िंदगी बिगाड़ रहा है, तो काउंसलर से बात करना हिम्मत की बात है। || picture: a young man sitting across from a kind counsellor in a bright small office, a cup of tea on the table || voice: gentle
+
+## नई सुबह | mood=epic
+सुबह के छह बजे हैं, और रोहन फ़ोन रखकर दौड़ने निकल पड़ा है। || picture: Rohan jogging down an empty city road at sunrise, breath visible in the cool air, golden light on his face || voice: warm, proud
+उसने इच्छा को मारा नहीं, बस उसे अपना मालिक बनने से रोका। || picture: Rohan standing tall on a rooftop at dawn, arms relaxed, the whole city glowing behind him
+ऊर्जा लौटती है तो वही दिमाग़ पढ़ाई, काम और रिश्तों में चमकने लगता है। || picture: Rohan working happily at a bright desk with a notebook, a friend laughing beside him, morning sun through the window
+! वासना को मत मारो, उसे अपनी ताक़त की दिशा बनाओ, वरना वह तुम्हें चलाएगी। || picture: a wild river being guided through a stone channel into a glowing valley of green fields at sunrise, wide cinematic shot || voice: powerful, calm
+आज रात अगर तुम फ़ोन रखकर सो गए, तो यह तुम्हारी पहली जीत होगी। || picture: a phone lying face down on a shelf in a dark room, a peaceful sleeping figure under a blanket in the background, soft moonlight || voice: warm, quiet
+कमेंट में लिखो कि तुम्हारा सबसे बड़ा ट्रिगर रात का फ़ोन है या अकेलापन। || picture: Rohan smiling at the camera from a park bench at sunrise, a small orange sparkle of light in the air beside him || voice: friendly
