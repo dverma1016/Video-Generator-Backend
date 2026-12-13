@@ -1,11 +1,11 @@
-"""API of the long-video (Explainer) section. Separate from the animation studio and Clip Shorts."""
+"""API for the unified long-video and Shorts workflows."""
 import json
 import re
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from .config import get_config
@@ -28,7 +28,6 @@ def _bink_assets_ready(config) -> bool:
 class CreateRequest(BaseModel):
     topic: str = Field(min_length=3, max_length=600)
     minutes: int = Field(default=0, ge=0, le=15)  # 0 = EXPLAINER_MINUTES
-    auto_approve: bool = False
     analysis_id: str = Field(default="", max_length=32)
     format: Literal["long", "short"] = "long"  # short: a vertical Short (30-180 seconds) made through the same steps
     seconds: int = Field(default=0, ge=0, le=180)  # ignored: a Short is as long as its story needs
@@ -63,7 +62,7 @@ def options() -> dict:
     return {
         "minutes": config.explainer_minutes, "language": config.explainer_language, "resolution": config.explainer_resolution, "character": config.explainer_character_name,
         "channels": [{"id": cid, "name": channels.label(cid, config), "character": channels.has_character(cid), "connected": youtube_upload.configured(config, cid)} for cid in channels.CHANNEL_IDS],
-        "voice_engine": config.explainer_voice_engine, "niche": config.explainer_niche, "short_resolution": config.short_resolution,
+        "parallax": config.explainer_parallax, "parallax_mode": "auto", "voice_engine": config.explainer_voice_engine, "niche": config.explainer_niche, "short_resolution": config.short_resolution,
         "ready": {
             "gemini_key": bool(config.gemini_api_key), "groq_key": bool(config.groq_api_key),
             "cloudflare": bool(config.cloudflare_account_id and config.cloudflare_api_token),
@@ -107,12 +106,11 @@ def create(payload: CreateRequest) -> dict:
         raise HTTPException(status_code=409, detail="The topic changed after analysis. Analyze the current text again.")
     if analysis.get("verdict") == "needs_a_better_angle" and not payload.allow_weak:
         raise HTTPException(status_code=409, detail=f"This topic scores {analysis['scores']['opportunity']}/100; at least {topic_intelligence.MIN_SCORE} is needed. Pick a better topic or angle, or choose 'Make it anyway'.")
-    return explainer.create(payload.topic, payload.minutes or config.explainer_minutes, payload.auto_approve, payload.analysis_id, short=payload.format == "short", seconds=payload.seconds, channel=payload.channel)
+    return explainer.create(payload.topic, payload.minutes or config.explainer_minutes, analysis_id=payload.analysis_id, short=payload.format == "short", seconds=payload.seconds, channel=payload.channel)
 
 
 class ImportRequest(BaseModel):
     script: str = Field(min_length=20, max_length=80000)
-    auto_approve: bool = False
     format: Literal["long", "short"] | None = None
     channel: Literal["bink", "binkai"] = "bink"
 
@@ -129,7 +127,7 @@ def create_from_script(payload: ImportRequest) -> dict:
     if missing:
         raise HTTPException(status_code=400, detail="Missing in .env: " + ", ".join(missing))
     try:
-        return explainer.create_import(payload.script, payload.auto_approve, payload.format, payload.channel)
+        return explainer.create_import(payload.script, format_hint=payload.format, channel=payload.channel)
     except script_import.ScriptFormatError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -141,7 +139,7 @@ def projects() -> list[dict]:
 
 @router.get("/projects/{project_id}")
 def project(project_id: str) -> dict:
-    return _state(project_id)
+    return {**_state(project_id), "parallax": explainer.parallax_enabled(project_id), "parallax_mode": explainer.parallax_mode(project_id)}  # the parallax camera: this video's own choice, else the studio setting
 
 
 @router.get("/projects/{project_id}/script")
@@ -162,7 +160,13 @@ def script(project_id: str) -> dict:
         info = explainer.stock_info(project_id, number)
         if info is None:
             return {"stock_ready": False, "stock_credit": "", "stock_page": ""}
-        credit = (f"{info.get('title', 'diagram')[:40]} ({info.get('license', '')})" if info.get("kind") == "image" else f"{info['user']} on Pixabay" if info.get("user") else "your own video")
+        if info.get("kind") == "image":
+            credit = f"{info.get('title', 'diagram')[:40]} ({info.get('license', '')})"
+        elif info.get("own"):
+            credit = "your own video"
+        else:
+            provider = {"coverr": "Coverr", "pixabay": "Pixabay"}.get(info.get("source", "pixabay"), "Stock footage")
+            credit = f"{info['user']} on {provider}" if info.get("user") else provider
         return {"stock_ready": True, "stock_credit": credit, "stock_page": info.get("page", ""), "stock_kind": "image" if info.get("kind") == "image" else "video"}
 
     def lost(beat: dict) -> dict:  # a beat that has a picture only because the real diagram/clip search failed
@@ -174,11 +178,12 @@ def script(project_id: str) -> dict:
     remarks, reviewed = script_review.saved_flags(root)
     hindi = get_config().explainer_language == "hi"
     speakers = (data.get("cast") or {}).get("lines", {})
+    opening = script_review.opening_flags(flat_beats(data))  # the first 30 seconds must start with the payoff
 
     def extras(beat: dict) -> dict:  # the sounds of this line, what the script check noticed, and who speaks its quoted words
         entry = plan.get(beat["number"], {})
         return {"sound": {"bed": entry.get("bed", ""), "sfx": entry.get("sfx", [])}, "speaker": speakers.get(str(beat["number"]), ""),
-                "text_flags": [*script_review.rule_flags(beat["text"], hindi), *remarks.get(str(beat["number"]), [])]}
+                "text_flags": [*script_review.rule_flags(beat["text"], hindi), *opening.get(beat["number"], []), *remarks.get(str(beat["number"]), [])]}
 
     people = [{**person, "sheet_ready": casting.sheet_path(root, person).is_file(), "sheet_version": int(casting.sheet_path(root, person).stat().st_mtime) if casting.sheet_path(root, person).is_file() else 0}
               for person in (data.get("cast") or {}).get("people", [])]
@@ -187,7 +192,7 @@ def script(project_id: str) -> dict:
     analysis_path = root / "topic_analysis.json"
     analysis = json.loads(analysis_path.read_text(encoding="utf-8")) if analysis_path.is_file() else None
     data = {**data, "cast": {"people": people, "lines": speakers}, "cast_listed": "cast" in data, "reviewed": reviewed, "quality": quality, "topic_analysis": analysis}
-    return {**data, "beats": [{**beat, **lost(beat), **extras(beat), **(stock(beat["number"]) if beat.get("media") in ("stock", "diagram") else {}), "image_ready": version(beat["number"]) > 0, "image_version": version(beat["number"]), "image_flag": flags.get(explainer.image_name(beat["number"]), ""),
+    return {**data, "beats": [{**beat, **lost(beat), **extras(beat), **(stock(beat["number"]) if beat.get("media") in ("stock", "diagram") else {}), "image_ready": version(beat["number"]) > 0, "image_version": version(beat["number"]), "layers": explainer.layer_view(project_id, beat["number"]), "image_flag": flags.get(explainer.image_name(beat["number"]), ""),
                                **({"image_b_flag": flags.get(explainer.image_name(beat["number"] + explainer.SECOND), ""), "image_b_ready": version(beat["number"] + explainer.SECOND) > 0, "image_b_version": version(beat["number"] + explainer.SECOND)} if second else {})}
                               for beat in flat_beats(data)]}
 
@@ -239,7 +244,6 @@ class EditingDecisionUpdate(BaseModel):
     transition: Literal["cut", "soft_fade", "flash", "dip_black"] | None = None
     grade: Literal["cinematic", "warm", "cool", "noir", "vivid"] | None = None
     atmosphere: Literal["clean", "film_grain", "vignette", "dramatic"] | None = None
-    emphasis: Literal["keyword", "number", "reveal", "question", "none"] | None = None
 
 
 @router.get("/projects/{project_id}/editing-plan")
@@ -411,6 +415,23 @@ def voice_part(project_id: str, index: int) -> FileResponse:
         raise HTTPException(status_code=404, detail="Voice part not found") from exc
 
 
+class ParallaxRequest(BaseModel):
+    enabled: bool
+    mode: str = ""  # accepted for older frontends; every enabled request is normalized to selective Auto
+
+
+@router.post("/projects/{project_id}/parallax")
+def set_parallax(project_id: str, payload: ParallaxRequest) -> dict:
+    """Choose normal-only motion or selective depth for this video's next render."""
+    _state(project_id)
+    pending = (
+        "Smart Auto selected; render again to apply depth only to suitable scenes"
+        if payload.enabled else
+        "Normal motion selected; render again to remove depth motion"
+    )
+    return explainer.write_state(project_id, parallax=payload.enabled, parallax_mode="auto", parallax_summary=pending)
+
+
 @router.post("/projects/{project_id}/cancel", status_code=202)
 def cancel(project_id: str) -> dict:
     """Stops the project (a working one at the next safe point). Nothing made so far is deleted; Continue goes on from there."""
@@ -444,7 +465,7 @@ def resume(project_id: str) -> dict:
     if state["status"] in explainer.ACTIVE:
         raise HTTPException(status_code=409, detail="The project is already working")
     if state["status"] == "awaiting_approval":
-        raise HTTPException(status_code=409, detail="Approve the script first")
+        raise HTTPException(status_code=409, detail="Approve the current review step first")
     explainer.start(project_id)
     return _state(project_id)
 
@@ -475,13 +496,72 @@ def run_now(project_id: str) -> dict:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+def _thumbnail(path: Path, width: int) -> Path:
+    """A small copy of a picture for the contact-sheet grids (kept in images/_thumbs, made again when the picture changes). The picture itself when it cannot be made."""
+    width = min(1280, max(160, round(width / 80) * 80))
+    thumb = path.parent / "_thumbs" / f"{path.stem}_{width}.jpg"
+    try:
+        if not thumb.is_file() or thumb.stat().st_mtime < path.stat().st_mtime:
+            from PIL import Image
+            thumb.parent.mkdir(exist_ok=True)
+            with Image.open(path) as image:
+                image = image.convert("RGB")
+                image.thumbnail((width, width * 2))
+                image.save(thumb, "JPEG", quality=82)
+        return thumb
+    except Exception:
+        return path
+
+
 @router.get("/projects/{project_id}/images/{number}")
-def picture(project_id: str, number: int) -> FileResponse:
+def picture(project_id: str, number: int, w: int = 0) -> FileResponse:
     _state(project_id)
     path = explainer.project_dir(project_id) / "images" / explainer.image_name(number)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Picture not found")
+    if w > 0:  # ?w=320: a small copy for the picture grid
+        path = _thumbnail(path, w)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})  # the address carries ?v=<version>, so a changed picture has a new address
+
+
+@router.get("/projects/{project_id}/layers/{number}/{name}")
+def layer_picture(project_id: str, number: int, name: str, w: int = 0) -> Response:
+    """One layer of a scene (a plate PNG such as background, figure_1, near_1; ?w= gives a smaller copy that keeps the transparency)."""
+    _state(project_id)
+    if not re.fullmatch(r"[a-z0-9_]+", name):
+        raise HTTPException(status_code=404, detail="Unknown layer")
+    path = explainer.project_dir(project_id) / "parallax" / Path(explainer.image_name(number)).stem / f"{name}.png"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Layer not found")
+    headers = {"Cache-Control": "private, max-age=86400"}  # the address carries ?v=<version>
+    if w <= 0:
+        return FileResponse(path, media_type="image/png", headers=headers)
+    import cv2
+
+    picture = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if picture is None:
+        raise HTTPException(status_code=404, detail="Layer not readable")
+    width = min(1920, max(160, round(w / 80) * 80))
+    small = cv2.resize(picture, (width, max(1, round(picture.shape[0] * width / picture.shape[1]))), interpolation=cv2.INTER_AREA)
+    return Response(cv2.imencode(".png", small)[1].tobytes(), media_type="image/png", headers=headers)
+
+
+@router.post("/projects/{project_id}/thumbnail-check")
+async def thumbnail_check(project_id: str, request: Request) -> dict:
+    """Look at a finished thumbnail (any picture file sent as the request body): size, blur, readable words, a visible event. Nothing is saved or changed."""
+    _state(project_id)
+    data = await request.body()
+    if not data or len(data) > 8_000_000:
+        raise HTTPException(status_code=400, detail="Send one picture file (up to 8 MB)")
+    from .services import packaging_check
+
+    path = explainer.project_dir(project_id) / "thumbnail_check.tmp"
+    path.write_bytes(data)
+    try:
+        problems, shows = packaging_check.thumbnail_image_problems(path, get_config())
+    finally:
+        path.unlink(missing_ok=True)
+    return {"ok": not problems, "problems": problems, "shows": shows}
 
 
 @router.post("/projects/{project_id}/package", status_code=202)
@@ -773,7 +853,6 @@ def auto_run(force: bool = False, x_cron_secret: str = Header(default="")) -> di
 class ShortCreate(BaseModel):
     kind: str = Field(pattern="^(trailer|part)$")
     section: int | None = Field(default=None, ge=0)
-    auto_approve: bool = False
 
 
 class ShortPublish(BaseModel):
@@ -820,7 +899,7 @@ def create_vertical_short(project_id: str, payload: ShortCreate) -> dict:
     from .services import vertical
     _state(project_id)
     try:
-        return _short_view(project_id, vertical.create(project_id, payload.kind, payload.section, payload.auto_approve))
+        return _short_view(project_id, vertical.create(project_id, payload.kind, payload.section))
     except IndexError as exc:
         raise HTTPException(status_code=404, detail="That part of the story does not exist") from exc
     except ValueError as exc:
@@ -911,3 +990,43 @@ def upload_vertical_short(project_id: str, short_id: str, payload: ShortUpload) 
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------- the picture look: 10 options, the owner chooses one per video
+class ThemeRequest(BaseModel):
+    theme: str
+
+
+@router.get("/projects/{project_id}/themes")
+def themes(project_id: str) -> dict:
+    _state(project_id)
+    return explainer.themes_view(project_id)
+
+
+@router.post("/projects/{project_id}/themes/previews", status_code=202)
+def theme_previews(project_id: str) -> dict:
+    """Make one sample picture in each of the 10 looks (takes a few minutes, uses 10 pictures of the free daily quota)."""
+    _state(project_id)
+    if not explainer.read_script(project_id):
+        raise HTTPException(status_code=409, detail="The script is not written yet")
+    explainer.start_theme_previews(project_id)
+    return {**explainer.themes_view(project_id), "busy": True}
+
+
+@router.get("/projects/{project_id}/themes/{theme}/preview")
+def theme_preview(project_id: str, theme: str) -> FileResponse:
+    _state(project_id)
+    path = explainer.theme_previews_dir(project_id) / f"{Path(theme).name}.jpg"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Preview not made yet")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+
+
+@router.post("/projects/{project_id}/theme")
+def choose_theme(project_id: str, payload: ThemeRequest) -> dict:
+    """Use this look for every picture of the video made from now on (pictures that already exist are not changed)."""
+    _state(project_id)
+    try:
+        return explainer.set_theme(project_id, payload.theme)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

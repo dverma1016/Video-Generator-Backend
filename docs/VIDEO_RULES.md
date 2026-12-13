@@ -1,126 +1,56 @@
-# 🎬 Video Generation & Quality Guidelines (VIDEO_RULES)
+# Video rules (current): how every video must be made
 
-> **उद्देश्य (Purpose):**  
-> यह फाइल इस सिस्टम द्वारा बनाई जाने वाली हर वीडियो (YouTube Shorts 9:16 और Long-Form Explainer 16:9) के लिए क्रिएटिव, एल्गोरिदम (YouTube Retention/CTR) और Monetization-safe नियम निर्धारित करती है।  
-> **Living Rules Protocol:** जब भी इस प्रोजेक्ट में कोई नया फीचर, सर्विस या आर्किटेक्चरल अपग्रेड आए, यह फाइल हमेशा **Single Source of Truth** के रूप में अपडेट की जाएगी ताकि सिस्टम का बेस कोड और प्रॉम्प्ट्स हमेशा सिंक में रहें।
+Single source of truth for the creative and quality rules. If code and this file disagree, fix the code or fix this file in the same change, and add a line to `CHANGELOG.md`.
+Things the owner cancelled are listed at the end of `README.md`: do not bring them back.
 
----
+## Goal
+Viral YouTube videos that give the viewer real value for their time. A weak video wastes the viewer's time and the channel's reputation: quality before quantity.
 
-## 🗺️ Master End-to-End Production Flowchart
+## Long video (16:9, 2560x1440)
+- **Length: 6 to 8 minutes** (never 2 to 3). 55 to 70 beats of 9 to 14 spoken words, about 700 to 900 Hindi words. A pasted script under 5.5 minutes is refused (`EXPLAINER_IMPORT_MIN_MINUTES`). Writer's brief: `SCRIPT_BRIEF.md`.
+- **Hook** in the first line (a question or a shocking true fact), no greeting, no jargon in the first 30 seconds.
+- **Pacing:** the voice does not run non-stop. A silence of 1.5 to 2.5 s (`|| pause:`) before or after a big fact, with the music rising, 4 to 7 times per video, so the viewer can look at the picture. Beats longer than a few seconds get extra cuts (the editor crops closer) so a picture never sits still for more than about 4.5 s.
+- **Real things, not only cartoons:** about 1 beat in 4 shows real stock footage (`|| stock:`) or a real diagram (`|| diagram:`), never in the first two beats, never two in a row. If nothing is found the beat falls back to a picture. A video with none is wrong.
+- **One look per video:** the Bink channel's default look is **Anime film**, the Bink AI channel's is **Clay stop-motion** (`BINK_THEME`, `BINKAI_THEME`); the owner can pick another of the 10 looks for one video (before the script is approved; with no default set it must be chosen) (`visual_themes.py`: flat 2D, watercolour storybook, 3D animated film, anime film, paper-cut diorama, graphic-novel ink, clay, retro screen-print, dark painterly, cinematic realistic), shown as sample pictures of the same scene (Script tab > Picture look; `EXPLAINER_REQUIRE_THEME`). The chosen style text goes into every picture prompt and into the strict check (`wrong style`). Every picture of one video has that style (no mixing of flat 2D and Pixar-like 3D), no collage or panels (found by a pixel seam check and by a Gemini question for every picture), no black bars (a sure pixel check finds letterbox: `picture_check.has_black_bars`), no text in the picture, people dressed for the story's era (`ERA_LOCK`). A strict checker looks at every picture against its references (`picture_check.py`); pictures that still fail are listed in red and must be regenerated, never hidden. Code: `explainer.py` (`build_image_prompt`, `ERA_LOCK`).
+- **Characters:** a recurring cartoon guide (Bink) appears in at most 2 of 10 pictures and never in two in a row (Bink channel). The BinkAI channel has no Bink: science, real subjects look real.
 
-```mermaid
-flowchart TD
-    subgraph Step1["Step 1: Ideation & Hook Architecture"]
-        A["Viral Topic & Angle Generator<br/>(Gemini Flash Free / Groq)"] --> B["Section & Beat Scripting<br/>(100+ Cuts @ 3.5s/beat + 2s Dramatic Pauses)"]
-    end
+## Voice
+- **One signature narrator for the whole video** (`EXPLAINER_NARRATOR_VOICE`, default Algenib). Quoted lines of story characters are read by the same narrator (`EXPLAINER_SINGLE_VOICE=true`); the feeling comes from the delivery note, never from another voice. Set it false only to give characters their own voices.
+- Calm natural base voice, real emotion only on the lines that need it (whisper, dread, sadness, reveal) (`voice_emotion`).
+- Every take ends clean: the speech model appends a fixed 0.15 to 0.25 s outro burst to many takes; `voice_agent.outro_cut` removes it (it is found by the digital-silence gap inside it). Takes made before this cleaner are repaired in place on the next voice step (`CLEANUP = speech-only-v2`).
 
-    subgraph Step2["Step 2: Dual-Track Asset Routing"]
-        B --> C1["Narrative Audio Director<br/>(Gemini / Edge TTS)"]
-        B --> C2["Visual Media Classifier<br/>(Image vs Stock Video Classifier)"]
-    end
+## Sound
+- Music bed per section mood, ducked under the voice (about -18 dB speaking, -10 dB in pauses), swelling +6 dB in dramatic pauses, final mix about -14 LUFS, true peak -1 dB.
+- Short effects (whoosh on some cuts, hits on reveals) and story sounds that fit the scene (rain, fire, footsteps, water, thunder...), planned by `foley.py`. Restrained: situational, never constant. Your own files in `studio_assets/sfx/<name>/` win; a sound without a file is made by the studio itself (`EXPLAINER_SYNTH_SFX=true`). With it false, most sounds disappear.
 
-    subgraph Step3["Step 3: Parallel Asset Production"]
-        C1 --> D1["Dynamic Audio Mix Engine<br/>- Speech Synthesis<br/>- Dramatic Silence Detection<br/>- Music Swell (+8dB)<br/>- Royalty-Free Audio Bed<br/>- -14 LUFS Broadcast Normalization"]
-        C2 --> D2["AI Stylized Stills (60%)<br/>(Pollinations Flux / SDXL Free)<br/>- Seed & Silhouette Consistency<br/>- Ken Burns Motion (Pan/Zoom)"]
-        C2 --> D3["Stock Video Footage (40%)<br/>(Pexels / Pixabay Free API)<br/>- 1080p Real Video B-Roll<br/>- Trimmed to Beat Duration"]
-    end
+## Depth (parallax)
+Selective 2.5D camera only where depth helps, different moves, optional layered PNG plates. See `PARALLAX_WORKFLOW.md` (active) and `PARALLAX.md` (engine).
+**Bink channel: every scene is made in separate layers (as many as the scene needs)** (place / figure / near grass or branch) and always gets the depth camera; the Bink AI (clay) channel is not changed. See `LAYERS.md`.
 
-    subgraph Step4["Step 4: 1080p Video Assembly & Safe Zones"]
-        D1 & D2 & D3 --> E["FFmpeg Montage & Compositing<br/>- 1920x1080 @ 30fps Timeline<br/>- Dual-Bus Ducked Audio Mix<br/>- Fast 3-4s Visual Transitions"]
-        E --> F["Dynamic Subtitle & Overlay Engine<br/>- Lower-Center Safe Zones<br/>- Yellow/White Word Highlights<br/>- On-Screen Stat Callouts"]
-    end
+## Shorts (9:16)
+- Same pipeline as long videos (script, pictures, voice, music, render), vertical pictures, one strong subject, large and close, main action in the middle 60% (top 10%, bottom 28% and right 12% are covered by the YouTube interface).
+- First 3 seconds: no slow intro, an immediate secret, danger, surprise or curiosity gap. Short punchy lines (7 to 11 words). Last line connects back to the first (loop) or leaves a question.
+- Length is what the story needs, under about 3 minutes.
 
-    subgraph Step5["Step 5: Final Delivery & Publishing Kit"]
-        F --> G["Final 1080p Explainer Video"]
-        G --> H["YouTube Studio Publishing Package<br/>- 3 High-CTR Title Options (<60 chars)<br/>- 3 High-Contrast Thumbnails<br/>- Description with Auto-Generated Chapters<br/>- Policy Checklist (Altered Content = YES)"]
-    end
-```
+## Title, thumbnail, publishing
+- Curiosity hook, no false clickbait, title at most 70 characters, thumbnail text of 2 to 9 words (big line 1 to 4), cartoon-locked thumbnail.
+- **Packaging gate (`services/packaging_check.py`, runs in `explainer_package.build_metadata`):** every title and thumbnail headline needs a number or two words of the video's own subject, must not start with a pointing word (ye, yeh, wo, is, this, that), titles at most 70 characters. A failing text is written again once with the reasons; what still fails is listed as `packaging_notes` ("PACKAGING CHECK" in the kit and on the page). Nothing is dropped, nothing blocks.
+- **Finished thumbnail check:** the kit page has "Check my finished thumbnail" (`POST /api/explainer/projects/{id}/thumbnail-check`): size, blur, misspelled/cut words, censor blocks or AI damage, and whether the picture shows an EVENT (the danger or strange thing itself) instead of someone pointing. It is a hint from a vision model, not proof (it does not give the same answer every time).
+- **Opening:** the first line carries the payoff (see `SCRIPT_BRIEF.md`); `script_review.opening_flags` marks a greeting or a first 30 seconds without a hook. "Altered or synthetic content" = Yes in YouTube Studio. Advertiser-friendly: no gore, abuse or dangerous instructions.
+- Upload uses OAuth refresh tokens per channel (`youtube_auth.py`). The Google Cloud consent screen must be "In production", otherwise the login expires every 7 days.
 
----
+### What the Bink channel's own numbers say (read 2026-12-13, 10 videos, 227 views, 1 subscriber; a small sample: hints, not proof)
+- Four public videos got ZERO views (farming, lake, six children, a Voyager Short): YouTube showed them to almost nobody, so the title and thumbnail did not earn the first clicks. Impressions and CTR are NOT in the YouTube API: type them from YouTube Studio into the studio's Analytics page (each video row has an edit button).
+- The best video (152 views) had an English title with a concrete event ("A Couple Survived Nearly Four Months at Sea Whale Hit") and a thumbnail with a number ("31 FOOT"), a visible danger (a whale hitting a boat), photo-real, no host. The weak ones had vague words ("Jheel se kya nikla?", "Ye zinda kaise hai?": "ye" points at nothing) and a calm scene with the host pointing.
+- People leave early: long videos keep about 16% of the video (about 51 seconds watched). The first 30 seconds must show the payoff.
+- Most views came from RELATED_VIDEO (73%), then Shorts; almost none from search or the home page.
+- Rules that follow: the thumbnail words name ONE concrete thing or number the viewer can picture; the picture shows the danger or the strange thing itself, not a person pointing at it; the title says what happened, with a number or a name; Bink appears on a thumbnail only when he adds something.
 
-## PART 1: YouTube Shorts Guidelines (9:16 Vertical, 30s–90s)
+### Bink AI channel (read 2026-12-13 after the login was reconnected: 11 videos, 396 views, 2 subscribers)
+- One video holds almost everything: "Voyager 1 Ab Kahan Hai? 1 Din Ka Message Delay" 350 views (thumbnail: Earth, a radio beam, the probe, "RADIO SIGNAL 24 GHANTE DELAY"). The other ten have 0 to 23 views. 240 of the views are tagged SUBSCRIBER on a channel with 2 subscribers (possible own or shared-device views): do not build rules on that one video alone.
+- The old thumbnails ("Dil ka Secret!", "Dopamine ka Secret!" with the white mascot) are generic and got 1 to 6 views. The newer ones are concrete and loud (980 C, 360 KG, 11x cardiac arrest) but still got 1 to 23 views in their first days: a strong thumbnail did not bring views by itself, so the packaging is only part of the problem (2 subscribers, no audience signal yet). Impressions and CTR from YouTube Studio are needed to separate "nobody was shown it" from "shown but not clicked".
+- Two videos have a stray thumbnail problem worth fixing: one shows a censored (pixelated) figure, one is a blurry cave frame with tiny text.
+- Retention is the same as on Bink: long videos keep about 14% (about 45 seconds).
 
-### 1.1. हुक और शुरुआत (The First 3 Seconds Hook - VVSA Booster)
-* **No Slow Intros:** कभी भी "हेलो दोस्तों", "आज हम जानेंगे", या "एक समय की बात है" जैसी धीमी शुरुआत न करें।
-* **Jump to Action:** पहले ही वाक्य (Beat 1) में रहस्य, डर, आश्चर्य या जिज्ञासा (curiosity gap) पैदा करें।
-* **Viewer Question:** दर्शक को 3 सेकंड के अंदर लगना चाहिए: *"आगे क्या होने वाला है?"* (लक्ष्य: Viewed vs Swiped Away > 75%)।
-
-### 1.2. संवाद और भाषा (Spoken Dialogue & Natural Flow)
-* **Real Human Feel:** डायलॉग्स किताबी या रोबोटिक न हों। पात्र (Characters) ऐसे बोलें जैसे आम इंसान बात करते हैं।
-* **Expressive Emotion:** हर पात्र की अपनी आवाज़ और भावना हो (गुस्सा, डर, चालाकी, पछतावा, खुशी)।
-* **Dialogue Balance:** केवल नैरेटर ही न बोलता रहे; बीच-बीच में पात्रों की आपस की बातचीत वीडियो को जीवंत बनाती है।
-* **Rhythm & Breath:** वाक्य छोटे और असरदार हों (8-14 शब्द प्रति बीट)। जहाँ जरूरी हो, सस्पेंस के लिए हल्का ठहराव (pause) रखें।
-
-### 1.3. विज़ुअल्स और सीन डायरेक्शन (Cinematic Visuals 9:16 & Safe Zones)
-* **Vertical First:** हर सीन 9:16 पोर्ट्रेट फ्रेम के लिए उपयुक्त हो, जिसमें मुख्य विषय मोबाइल स्क्रीन के केंद्र में साफ दिखे।
-* **Mobile Safe Zones:** मुख्य चेहरे और महत्वपूर्ण एक्शन स्क्रीन के मध्य 60% हिस्से में रहें:
-  - टॉप 10% (YouTube सर्च बार और कैमरा नॉच)
-  - बॉटम 28% (चैनल नाम, वीडियो टाइटल और सबटाइटल्स)
-  - राइट साइड 12% (Like, Comment, Share बटन)
-  इन जगहों पर महत्वपूर्ण चेहरे या टेक्स्ट न हों।
-* **Angle Variation:** लगातार एक जैसा कैमरा एंगल न रखें (Extreme Close-up, Dramatic Lighting, Wide Establishing Scene)।
-* **No Text Clutter:** इमेज के अंदर कोई टेक्स्ट, वॉटरमार्क या लोगो न माँगें—विज़ुअल एकदम साफ और सिनेमाई हो।
-
-### 1.4. क्लाइमेक्स, अंत और रिटेंशन लूप (Twist & Re-watch Loop)
-* **Unpredictable Twist:** कहानी का मोड़ ऐसा हो जिसकी दर्शक ने उम्मीद न की हो (Suspense/Twist)।
-* **Seamless Loop Potential:** अंतिम लाइन को कहानी की पहली लाइन से जोड़ें ताकि वीडियो खत्म होते ही लूप हो सके (100%+ Average Retention)।
-* **Punchy Closing Line:** अंतिम लाइन दर्शक के दिमाग में सवाल या विचार छोड़ दे, जिससे लोग कमेंट करने पर मजबूर हों।
-
----
-
-## PART 2: YouTube Long-Form Explainer Guidelines (16:9, 1080p Full HD, 6–10 Mins)
-
-### 2.1. हाई-पेसिंग विज़ुअल कट्स (100+ Visual Cuts per Video)
-* **No Slideshow Fatigue:** 1 फोटो को 8–10 सेकंड तक स्क्रीन पर न रखें। 8-minute की वीडियो में कम से कम **100 से 120 विज़ुअल कट्स** होने अनिवार्य हैं।
-* **Cut Frequency:** हर विज़ुअल शॉट की अवधि अधिकतम **3.0 से 4.2 सेकंड** होगी।
-* **Two-Beat Structure:** हर नैरेटिव पॉइंट को 2 शॉट्स में तोड़ा जाए:
-  - Shot A: Context / Establishing shot (Wide landscape या conceptual setup)
-  - Shot B: Impact / Detail / Reaction shot (Close-up या dynamic angle)
-
-### 2.2. विज़ुअल वैरायटी: AI + 1080p Stock Video B-Roll (60:40 Hybrid)
-* **Real Footage Integration:** वीडियो केवल AI इमेज का स्लाइडशो नहीं होगी।
-* **Free Stock B-Roll:** Pexels API और Pixabay API से 1080p Full HD मोशन वीडियो क्लिप्स (Real historical, nature, city, lab, money, technology clips) डाउनलोड करके AI इमेजेस के बीच मिलाई जाएंगी।
-* **Ratio:** कम से कम 40% शॉट्स रियल 1080p मोशन फुटेज होंगे, और 60% सिनेमैटिक AI इलस्ट्रेशन्स। इससे वीडियो Vox/MagnatesMedia जैसी प्रीमियम डॉक्यूमेंट्री लगती है।
-
-### 2.3. कैरेक्टर कंसिस्टेंसी और डिफॉर्मिटी का समाधान (Free Solution)
-* **Stylized Silhouette & Metaphor (Recommended):** फ्री जनरेशन में चेहरों के बिगड़ने (deformity) से बचने के लिए क्लोज़-अप इंसानी चेहरों के बजाय डार्क सिनेमैटिक सिल्हूट्स (rim light के साथ), 2D फ्लैट ज्योमेट्रिक मैस्कॉट्स, या सिम्बॉलिक विज़ुअल मेटाफ़ोर्स का उपयोग करें।
-* **Seed & Prompt Anchoring:** यदि कैरेक्टर उपयोग हो रहा है, तो निश्चित Seed (`fixed_seed`) और सटीक ऑउटफ़िट/लाइटिंग डिस्क्रिप्शन को हर सीन में लॉक रखा जाए।
-
-### 2.4. ऑडियो पेसिंग: ड्रामेटिक पॉज़ और म्यूज़िक स्वेल (Dramatic Breathing Room)
-* **No Continuous TTS Train:** AI आवाज़ लगातार बिना रुके ट्रेन की तरह नहीं बोलेगी।
-* **Dramatic Pauses:** हर 90–120 सेकंड में कहानी के सबसे बड़े ट्विस्ट या फैक्ट से ठीक पहले **1.5 से 2.5 सेकंड का पूर्ण सन्नाटा (Voice Stop)** होगा।
-* **Music Swell:** उस सन्नाटे के दौरान बैकग्राउंड म्यूज़िक **+6dB से +8dB ऊपर (Swell)** उठेगा और एक सिनेमैटिक SFX (Riser / Sub-drop / Heartbeat) बजेगा, जिसके बाद अगली लाइन बोलेगी।
-* **Sidechain Ducking:** आवाज़ चलते समय म्यूज़िक -22dB पर रहेगा, और पॉज़ में स्मूथली -12dB पर उठेगा।
-* **Broadcast Loudness:** फाइनल ऑडियो मिक्स यूट्यूब ब्रॉडकास्ट स्टैंडर्ड **`-14 LUFS`** और True Peak **`-1.0 dB`** पर रहेगा।
-
-### 2.5. रॉयल्टी-फ्री सिनेमैटिक म्यूज़िक लाइब्रेरी (No 8-Bit Synth)
-* मैथमैटिकल 8-bit सिंथ वेव के बजाय `assets/music/<mood>/` से हाई-क्वालिटी, 100% रॉयल्टी-फ्री (YouTube Audio Library / CC0) ट्रैक्स लोड होंगे जो वीडियो के भावनात्मक मूड (dark, suspense, epic, emotional, warm) के अनुसार बदलेंगे।
-
-### 2.6. 1080p डायनामिक सबटाइटल्स और ऑन-स्क्रीन हाइलाइट्स
-* लॉन्ग वीडियो में `overlay=False` नहीं रहेगा।
-* 1080p रेज़ोल्यूशन में स्क्रीन के निचले मध्य भाग (Lower-Center Safe Zone) में साफ, आधुनिक Sans-Serif सबटाइटल्स (3–4 शब्द प्रति चंक) पीले-सफेद हाइलाइट के साथ दिखाई देंगे।
-* महत्वपूर्ण तारीखें, आंकड़े और कोटेशन्स स्क्रीन पर साफ़ विज़ुअल टेक्स्ट के रूप में आएँगे।
-
----
-
-## PART 3: YouTube Monetization & Policy Compliance (Universal Rules)
-
-* **Original Value (Reused Content Prevention):** ओरिजिनल कमेंट्री, यूनिक ड्राफ्टिंग, और मल्टी-सोर्स विज़ुअल एडिटिंग ताकि वीडियो कभी भी "Reused" या "Mass-produced AI" के तहत फ्लैग न हो।
-* **Advertiser Friendly (Green Dollar Guarantee):** गाली-गलौज, अत्यधिक हिंसा, खून-खराबा या अत्यधिक संवेदनशील विषयों से 100% बचाव।
-* **Synthetic Content Transparency:** YouTube Studio में अपलोड करते वक्त "Altered or synthetic content" पर "Yes" टिक किया जाएगा।
-* **Title & Description Purity:** क्लिकबेट झूठ नहीं, जिज्ञासा-आधारित हुक (Curiosity Hooks) और 60 कैरेक्टर के अंदर टाइटल्स।
-
----
-
-## 4. AI Generator English Prompt Directives
-
-```text
-UNIVERSAL VIDEO PRODUCTION DIRECTIVES:
-1. HOOK: Beat 1 must open with instant tension, paradox, or curiosity gap (VVSA > 75%). No generic introductions.
-2. PACING: Short punches of 8-11 words per beat (3.0 to 4.2 seconds max per visual cut). Never leave a visual on screen for > 4.5 seconds.
-3. VISUAL HYBRID: Alternate between cinematic stylized illustration prompts and real-world 1080p stock b-roll queries (Pexels/Pixabay format).
-4. DRAMATIC PAUSES: Inject explicit 2.0s silent pauses before major reveals. Background music swells dynamically during pauses.
-5. AUDIO QUALITY: Natural expressive speech, sidechain ducked royalty-free music (-22dB speech / -12dB pauses), normalized to -14 LUFS.
-6. RETENTION LOOP & SAFETY: Ensure compelling payoffs, high-contrast 1080p subtitle safe zones, 100% advertiser-friendly, and monetization safe.
-7. LIVING RULES: Any update to the media generation pipeline must preserve this core standard and update this file accordingly.
-```
+## Prompt directives for any AI that writes a script
+1. Hook in line 1. 2. 9 to 14 words per line, 55+ lines. 3. 4 to 7 pauses, about 1 line in 4 real footage or diagram. 4. One `!` reveal per section at most. 5. One style, era-correct pictures, one scene per picture. 6. Facts well established, source in the description. 7. Hindi in Devanagari (English words written in Devanagari).

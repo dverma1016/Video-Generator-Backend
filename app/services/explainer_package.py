@@ -6,6 +6,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from ..config import get_config
+from . import packaging_check
 from .explainer_story import clean
 from .llm import Providers, ask_json
 
@@ -101,15 +102,17 @@ class LongMetadata(BaseModel):
     shorts_ideas: list[str] = []
     strategy: str = ""
     thumbnail_prompts: list[str] = []  # copy into any external image AI; this project never renders thumbnails
+    packaging_notes: list[str] = []  # what the packaging gate (services/packaging_check.py) still dislikes after the second try: shown next to the kit
 
 
 PROMPT = """You are a YouTube growth strategist for a {language} explainer channel with a friendly cartoon guide called {character}. You get (1) RESEARCH: what people search for on YouTube and which videos on this topic already do well, and (2) the finished video's title, hook and sections. Write the upload package that gives this video the best honest chance to be clicked and watched to the end.
 
 Use the research: take the WORDS people really search for and the patterns that top videos share (question form, curiosity, numbers, length), but never copy a title word for word.
 
-TITLES (`titles`: exactly 5, each at most 55 characters; `title_notes`: one short reason for each, naming the research pattern it uses)
-- Most views of this small channel come from YouTube SEARCH. So every title STARTS with the exact phrase people type into the search box (take it from the research suggestions), then adds ONE specific hook taken from the video itself: a number, a paradox or an unexpected fact. Example of the shape: "Insaan Kiss Kyun Karte Hain? 10,000 Saal Purani Wajah".
+TITLES (`titles`: exactly 5, each at most 95 characters; `title_notes`: one short reason for each)
+- Lead with the strongest complete, topic-specific promise from the finished script. Name the subject or central event early. Give each option a distinct angle, such as the strongest question, an unexpected finding, or a natural search phrase. Use research keywords only where they read naturally and match the video's actual subject. Read each title aloud and rewrite any phrase that sounds like disconnected keywords. Prefer concise titles and keep every option grammatically complete.
 - Write the titles in Hinglish: Hindi spoken in Roman (English) letters, the way Indians type and search on YouTube. 4 in Hinglish and 1 in plain English. Do NOT use Devanagari in titles. The video must keep the promise: no misleading claims, no ALL CAPS shouting. Use everyday words people search for (kiss, science, brain), never textbook Hindi words.
+- CONCRETE (checked by code afterwards, a failing one is rejected): every title and every thumbnail headline contains a NUMBER or at least TWO different words that belong to this video's own subject (its event, place, object or person). Never start with a pointing word (ye, yeh, wo, is, this, that) and never write a vague promise such as "X se kya nikla?" or "Ye kaise hai?". The best result this channel ever had: title "A Couple Survived Nearly Four Months at Sea Whale Hit" with the thumbnail words "31 FOOT" and a whale hitting a boat. Titles at most 70 characters.
 - BANNED in titles (worn-out phrases viewers scroll past): "sach jaan kar hairan ho jaoge", "hairan ho jaoge", "amazing secrets", "secret", "raaz", "rahasya", "shocking", "you won't believe", "is video mein", "must watch", and empty words like "amazing" or "incredible" without the fact that makes it so.
 DESCRIPTION (`description`): the first two lines are what shows before "more": a strong hook with the main keyword. Then 3-4 sentences on what the video explains (no spoiler of the best fact), one question for the comments and a short call to like and subscribe. {description_rule} Plain text, no markdown; do NOT write chapters (they are added separately).
 HASHTAGS (`hashtags`): 3 to 5 items starting with # (the first three show above the title, so make them the most relevant).
@@ -121,7 +124,7 @@ THUMBNAILS (`thumbnails`: exactly 3 different ideas)
   - `small`: drawn smaller next to it: 3 to 8 words (at most 42 letters) that complete the meaning, so `big` + `small` read together as ONE clear sentence or question about this video.
   - `text`: `big` and `small` joined with one space.
   Examples of the shape (never reuse them): a man trapped under a boulder -> big "127 GHANTE", small "patthar ke neeche phansa raha haath"; or big "KHUD KAATA HAATH", small "zinda bachne ke liye". A billionaire who gave everything away -> big "8 ARAB DOLLAR DAAN", small "aur khud kiraye ke ghar mein". A heart video -> big "1 LAKH BAAR", small "roz dhadakta hai aapka dil".
-  - Every word is real {thumb_language} that a viewer understands; never a broken fragment ("32 KG HATH", "5 DIN SKY"), never a code-like word ("360kgHaath"), never Hindi and English mixed inside one phrase in a way nobody says, never jargon. The headline ADDS to the title and never repeats it word for word. Look at how the top videos in the research frame their promise (a number, a comparison, a question, a before-and-after) and use that angle, but never copy their words.
+  - Use a single complete question or line when that reads better on a phone. In that case put it in `text` and leave `big` and `small` empty. Read the title, thumbnail headline and scene together: the title names the niche subject, the headline asks or adds something specific, and the scene visibly answers what the headline refers to. Rewrite fragments, disconnected keywords, unnatural Hinglish, and repeated title copy.
   - FORBIDDEN because they are empty cliches: secret, raaz, rahasya, hidden, amazing, shocking, truth, trick(s), magic, राज़, रहस्य, सच, जादू. Each of the three headlines uses a DIFFERENT fact and a different shape.
 - `scene`: ONE English sentence (up to 45 words) for the picture. It MUST show the ONE thing this video is really about, at its most dramatic moment (the key fact or event the viewer will learn), so the picture alone tells the story. It shows the video's MAIN SUBJECT exactly as the video explains it (name it, for example "a glowing human heart cut open showing its four chambers and valves" or "a stone age couple's cave painting of a kiss"), big and simple, ONE focal point, and NO mascot or reacting character. When the video tells the story of a person (see PEOPLE OF THE STORY below), at least one idea shows that person's face big and close with one strong, clear emotion (shock, fear, hope), named exactly as listed so their look can be kept. Use the KEY VISUALS below as the source of what the subject looks like. The three ideas show three different angles of the SAME subject (a close-up, a comparison or cut-away, a surprising detail), never three different topics, never a living room, never a plain background.
 - `emotion`: the ONE feeling the viewer must have at first sight, one of: shock, fear, danger, curiosity, wonder, mystery, urgency, joy, calm. Choose what fits what the viewer will really feel about this subject; use different emotions for the three ideas when the topic allows it.
@@ -174,20 +177,17 @@ def fit_words(text: str, most_words: int, most_letters: int) -> str:
 
 
 def fallback_concepts(script: dict, character: str) -> list[ThumbConcept]:
-    """When the model wrote no thumbnail ideas: the whole title as a two-size headline (the key fact of the video big, the title small), never the title's first words cut off."""
+    """Use the video's own facts and subject when model concepts are missing."""
     title = " ".join((script.get("title_hindi") or script["title"]).split())
     labels = [" ".join(str(beat["show_label"]).split()) for section in script.get("sections", []) for beat in section.get("beats", []) if beat.get("show_label")]
-    scenes = [SAFE_SCENE.format(character=character), "a huge glowing treasure chest full of golden facts, bright colourful background",
-              "a big glowing brain with sparkles around it and a lightbulb above it"]
-    whole_big = fit_words(title, 4, 24)
-    whole_small = fit_words(title[len(whole_big):], 8, 44)
+    scenes = [subject_scene(script, character, index) for index in range(3)]
     concepts = []
     for index, scene in enumerate(scenes):
         if 0 < index <= len(labels):  # the other ideas each show one key fact of the video (its own words, never mixed with the title)
-            big, small = fit_words(short_label(labels[index - 1]), 4, 24), ""
-        else:  # the first idea: the whole title, the start big and the rest small
-            big, small = whole_big, whole_small
-        concepts.append(ThumbConcept(text=f"{big} {small}".strip(), big=big, small=small, scene=scene))
+            headline = labels[index - 1]
+        else:
+            headline = title
+        concepts.append(ThumbConcept(text=headline, scene=scene))
     return concepts
 
 
@@ -247,7 +247,7 @@ ROOM = re.compile(r"living[- ]?room|\bTV\b|television|\bscreen|sofa|couch|cozy|b
 
 def subject_scene(script: dict, character: str, index: int) -> str:
     """A scene about the video's own subject, for an idea whose picture drifted into a living room or a TV (the topic, its real surroundings, three different angles)."""
-    labels = [" ".join(str(beat["show_label"]).split()) for section in script["sections"] for beat in section["beats"] if beat.get("show_label")]
+    labels = [" ".join(str(beat["show_label"]).split()) for section in script.get("sections", []) for beat in section["beats"] if beat.get("show_label")]
     fact = labels[index % len(labels)] if labels else ""
     angle = ("a big, detailed hero view", "a dramatic close-up with a glowing highlight", "a cut-away that shows the inside and the outside")[index % 3]
     return (f"{angle} of the subject of the video \"{script.get('title', '')}\"{(': ' + fact) if fact else ''}, drawn big and detailed in its real surroundings in depth, exactly as the video shows it")
@@ -272,12 +272,12 @@ def thumb_words(text: str) -> str:
 
 def fresh_texts(concepts: list["ThumbConcept"], script: dict) -> list["ThumbConcept"]:
     """A thumbnail text that is an empty cliche ("... ka secret"), or that repeats another one, is replaced by a headline fact of the video itself (its on-screen label).
-    A two-size headline (big + small) keeps both lines whole; only an old one-line text is cut to its first words."""
+    Keep complete phrasing in either layout."""
     labels = [" ".join(str(beat["show_label"]).split()) for section in script["sections"] for beat in section["beats"] if beat.get("show_label")]
     seen: set[str] = set()
     for concept in concepts:
         if concept.big.strip():
-            big, small = fit_words(concept.big, 4, 24), fit_words(concept.small, 8, 44)
+            big, small = concept.big.strip(), concept.small.strip()
             if CLICHE.search(small):
                 small = ""
             if (CLICHE.search(big) or big.lower() in seen) and labels:
@@ -285,7 +285,7 @@ def fresh_texts(concepts: list["ThumbConcept"], script: dict) -> list["ThumbConc
             seen.add(big.lower())
             concept.big, concept.small, concept.text = big, small, f"{big} {small}".strip()
             continue
-        text = thumb_words(concept.text)
+        text = concept.text.strip()
         if (CLICHE.search(text) or text.lower() in seen) and labels:
             text = short_label(labels.pop(0))
         seen.add(text.lower())
@@ -322,6 +322,27 @@ NO_HOST_META = (
 
 
 def build_metadata(script: dict, research_brief: str, language: str, character: str, chapters: str, research_data: dict | None = None, short: bool = False, no_character: bool = False) -> LongMetadata:
+    authored = script.get("publish_package")
+    if authored:
+        title = authored["publish_title"]
+        headline = authored["thumbnail_text"]
+        description = "\n".join(line.strip() for line in authored["publish_description"].split(r"\n"))
+        if chapters and not short:
+            description += "\n\n" + chapters
+        hashtags = [item.strip() for item in authored.get("publish_hashtags", "").split(",") if item.strip()]
+        if short:
+            hashtags = ["#Shorts", *[tag for tag in hashtags if tag.lower() != "#shorts"]]
+        found = packaging_check.audit([title], [headline], script)
+        return LongMetadata(
+            packaging_notes=packaging_check.notes(found, [title], [headline]),
+            titles=[title], title_notes=["Title supplied with the script."],
+            description=description, tags=dynamic_tags(authored.get("publish_tags", "").split(","), None),
+            hashtags=hashtags[:5], thumbnail_text=headline, category="Education",
+            thumbnails=[ThumbConcept(
+                text=headline, scene=safe_scene(authored["thumbnail_scene"], character),
+                emotion="mystery", layout="subject_right", font="block", accent="orange",
+            )],
+        )
     config = get_config()
     hindi = language == "hi"
     system = PROMPT.format(
@@ -330,7 +351,12 @@ def build_metadata(script: dict, research_brief: str, language: str, character: 
     )
     request = (
         f"{research_brief}\n\nVIDEO\ntitle: {script['title']}\ntitle in Hindi: {script.get('title_hindi', '')}\nhook: {script.get('hook', '')}\n"
-        "sections:\n" + "\n".join(f"- {section['heading']}: {section['beats'][0]['text']}" for section in script["sections"]) + key_visuals(script)
+        "sections (opening and reveal beats):\n" + "\n".join(
+            f"- {section['heading']}: " + " ".join(
+                beat["text"] for index, beat in enumerate(section["beats"]) if index == 0 or beat.get("impact")
+            )
+            for section in script["sections"]
+        ) + key_visuals(script)
     )
     if short:
         system += SHORT_NOTE
@@ -368,7 +394,7 @@ def build_metadata(script: dict, research_brief: str, language: str, character: 
     if sum(1 for title in meta.titles if not TITLE_CLICHE.search(title)) < 3:  # mostly worn-out titles: ask once more, firmly
         again = request + (
             "\n\nIMPORTANT: your titles used banned worn-out phrases (" + ", ".join(sorted({m.group(0).lower() for t in meta.titles if (m := TITLE_CLICHE.search(t))})) + "). "
-            "Write 5 new titles: start with the exact search phrase, then one specific fact, number or paradox from the video. None of the banned phrases."
+            "Write 5 natural titles. Name the subject and use one specific fact, number or paradox from the video. None of the banned phrases."
         )
         try:
             retry = LongMetadata.model_validate_json(ask_json(providers, system, again, LongMetadata.model_json_schema()))
@@ -379,19 +405,24 @@ def build_metadata(script: dict, research_brief: str, language: str, character: 
     kept = [(title, note) for title, note in zip(meta.titles, [*meta.title_notes, *[""] * len(meta.titles)]) if clean(title) and not TITLE_CLICHE.search(title)]
     if kept:  # a worn-out title is dropped (when every title is worn out they stay, so the kit is never empty)
         meta.titles, meta.title_notes = [title for title, _ in kept], [note for _, note in kept]
-    meta.titles = [clean(title)[:95] for title in meta.titles if clean(title)][:5]
-    meta.title_notes = [clean(note) for note in meta.title_notes][:5]
+    fitted = [(clean(title), clean(note)) for title, note in zip(meta.titles, [*meta.title_notes, *[""] * len(meta.titles)]) if 0 < len(clean(title)) <= 100]
+    if not fitted:
+        fitted = [(clean(script["title"])[:100], "Script title")]
+    meta.titles, meta.title_notes = map(list, zip(*fitted[:5]))
     meta.hashtags = [tag for tag in ("#" + re.sub(r"\s+", "", item).lstrip("#") for item in meta.hashtags) if len(tag) > 1][:5]
-    meta.tags = hindi_tag_topup(dynamic_tags(meta.tags, research_data), script, providers) if hindi else dynamic_tags(meta.tags, research_data)
-    concepts = [ThumbConcept(text=clean(item.text) if clean(item.big) else thumb_words(clean(item.text)), big=clean(item.big), small=clean(item.small), scene=safe_scene(item.scene, character), why=clean(item.why), emotion=norm(item.emotion, EMOTIONS),
+    meta.tags = dynamic_tags(meta.tags, None)
+    if hindi:
+        meta.tags = hindi_tag_topup(meta.tags, script, providers)
+    concepts = [ThumbConcept(text=clean(item.text), big=clean(item.big), small=clean(item.small), scene=subject_scene(script, character, i) if not clean(item.scene) or BANNED.search(item.scene) else clean(item.scene), why=clean(item.why), emotion=norm(item.emotion, EMOTIONS),
                              layout=norm(item.layout, LAYOUTS), font=norm(item.font, FONTS), style=norm(item.style, STYLES),
-                             accent=norm(item.accent, ACCENTS), background="" if BANNED.search(item.background) or ROOM.search(item.background) else clean(item.background)[:300]) for item in meta.thumbnails if clean(item.text) or clean(item.big)]
+                             accent=norm(item.accent, ACCENTS), background="" if BANNED.search(item.background) or ROOM.search(item.background) else clean(item.background)[:300]) for i, item in enumerate(meta.thumbnails) if clean(item.text) or clean(item.big)]
     for extra in fallback_concepts(script, character):
         if len(concepts) >= 3:
             break
         concepts.append(extra)
     meta.thumbnails = fresh_texts([c.model_copy(update={"scene": subject_scene(script, character, i) if ROOM.search(c.scene) else c.scene}) for i, c in enumerate(concepts[:3])], script)
-    meta.thumbnail_text = meta.thumbnails[0].text if not meta.thumbnail_text or CLICHE.search(meta.thumbnail_text) else meta.thumbnail_text
+    meta.thumbnail_text = meta.thumbnails[0].text
+    meta = packaging_gate(meta, script, system, request, providers)
     if short:
         meta.hashtags = ["#Shorts", *[tag for tag in meta.hashtags if tag.lower() != "#shorts"]][:5]
         meta.description = meta.description.rstrip() + ("" if "#shorts" in meta.description.lower() else "\n\n#Shorts")
@@ -441,28 +472,46 @@ def headline_instruction(concept: "ThumbConcept", emotion: str, look: str) -> st
     return f"Headline: render exactly \"{words}\" once, {single}, perfectly spelled, in {look}. Add no other words."
 
 
-def external_thumbnail_prompt(concept: "ThumbConcept", script: dict, index: int = 0, bink_pose: str = "studio_assets/characters/bink/reference/host.png", character: bool = True) -> str:
-    """A self-contained prompt locked to the Bink channel-direction visual language."""
+CARTOON_LOCK = (  # an image AI given a story about real people draws real-looking humans unless it is told very clearly that this is a cartoon
+    "STYLE LOCK: this is a hand-drawn 2D cartoon illustration in exactly the same style as the video's pictures - thick clean dark outlines, flat colours with one soft cel-shadow tone, "
+    "simple rounded cartoon faces with big expressive eyes. It is a DRAWING, not a photo: never photorealistic, never a 3D or CGI render, never realistic human skin, pores, "
+    "wrinkles, hair strands or a real-looking face. Every person in it is a cartoon character, drawn like the character reference images."
+)
+THUMB_ANATOMY = (
+    "Correct anatomy for every character: one head, two arms, two hands with five fingers, two legs; the head and face fully inside the frame; two matching eyes looking the same way."
+)
+
+
+def external_thumbnail_prompt(concept: "ThumbConcept", script: dict, index: int = 0, bink_pose: str = "studio_assets/characters/bink/reference/host.png", character: bool = True,
+                              people_refs: list[tuple[str, str]] | None = None, style_ref: str = "") -> str:
+    """A self-contained prompt locked to the channel's cartoon look. `people_refs`: (name, file) of the ONE drawing of each story person's sheet that
+    fits this thumbnail (attach it); `style_ref`: one picture of this video (the look to copy, for the channel without the host)."""
     design = design_of(concept, index)
     looks = [f"{item['name']} must look exactly like the real one: {item.get('look', '')}" for item in script.get("objects", []) if item.get("name", "").lower().split()[0] in (concept.scene + " " + concept.background).lower()]
     looks += [f"{person['name']}: {person['look']}" for person in (script.get("cast") or {}).get("people", []) if person["name"].split()[-1].lower() in concept.scene.lower()]
-    if not character:  # the Bink AI channel: no host and no Bink style sheet; the subject of the story is the picture
+    attach = [f"attach {path} as {name}'s look reference (copy only the face, hair and clothes, drawn in the same cartoon style)" for name, path in (people_refs or [])]
+    if not character:  # the Bink AI channel: no host and no channel style sheet; the subject of the story is the picture
         parts = [
             "Create one finished YouTube thumbnail in 16:9, 1280x720.",
-            "Premium cinematic science-documentary look: realistic or richly detailed scientific illustration, dramatic lighting, deep contrast, strong depth, clean and intelligent. NO cartoon mascot, NO host character, NO person that is only there to react.",
+            (f"Attach {style_ref} (a picture from this video) as the exact visual-style reference" + ("; " + "; ".join(attach) if attach else "") + ".") if style_ref or attach else "",
+            CARTOON_LOCK,
+            "Premium cinematic cartoon science illustration: rich clean detail, dramatic lighting, deep contrast, strong depth, clean and intelligent. NO cartoon mascot, NO host character, NO person that is only there to react.",
             f"Video: \"{script.get('title', '')}\".",
             f"Scene: {concept.scene}. Show only the subject of the story, with a clear {design['emotion']} mood.",
             f"Environment: {concept.background or script.get('setting') or 'the authentic world of the story'}, with foreground, midground and background.",
             f"Composition: {SIDE_WORDS.get(design['layout'], SIDE_WORDS['subject_right'])}; one instantly readable focal idea, strong silhouette and phone-size clarity.",
             headline_instruction(concept, design["emotion"], "bold white lettering with a dark shadow and one accent colour on the key word"),
-            "Do not create a collage, UI, logo or watermark. Keep anatomy clean: no extra fingers or limbs.",
+            THUMB_ANATOMY,
+            "Do not create a collage, UI, logo or watermark.",
         ]
         if looks:
             parts.append("Keep these story references accurate: " + "; ".join(looks) + ".")
-        return "\n".join(parts)
+        return "\n".join(part for part in parts if part)
     parts = [
         "Create one finished YouTube thumbnail in 16:9, 1280x720.",
-        f"Use the attached channel_direction_1920x1080.png as the exact visual-style reference and attach {bink_pose} as Bink's identity-and-pose reference.",
+        f"Use the attached channel_direction_1920x1080.png as the exact visual-style reference and attach {bink_pose} as Bink's identity-and-pose reference"
+        + ("; " + "; ".join(attach) if attach else "") + ".",
+        CARTOON_LOCK,
         "Match the reference's premium cinematic 2D editorial-cartoon look: crisp deep-navy outlines, clean rounded shapes, flat colours with one subtle cel-shadow tone, warm golden story lighting, strong depth, polished detail and an intelligent all-ages Hindi-explainer mood.",
         "LOCK BINK: young Indian storyteller, warm medium-brown skin, large dark-brown eyes, thick black eyebrows, three-shape black hair quiff, burnt-orange rolled-sleeve overshirt, warm-cream T-shirt with one small orange diamond spark, deep-navy tapered trousers, cream sneakers with orange heel tabs. Never redesign his face, hair, emblem, outfit or proportions.",
         "Palette: burnt orange #F36B21, deep navy #172033, warm cream #FFF4DF, warm brown skin #B96F4A and muted teal #2A959C, with warm amber highlights.",
@@ -471,11 +520,41 @@ def external_thumbnail_prompt(concept: "ThumbConcept", script: dict, index: int 
         f"Environment: {concept.background or script.get('setting') or 'the authentic world of the story'}, simplified into a cinematic story vignette with foreground, midground and background.",
         f"Composition: {SIDE_WORDS.get(design['layout'], SIDE_WORDS['subject_right'])}; one instantly readable focal idea, strong silhouette and phone-size clarity.",
         headline_instruction(concept, design["emotion"], "bold warm-cream editorial lettering with a deep-navy shadow and one burnt-orange emphasis on the key word"),
-        "Do not create a presentation board, character sheet, collage, UI, photorealistic image, 3D render, preschool style, logo or watermark. Keep anatomy clean: no extra fingers, limbs or duplicated characters.",
+        THUMB_ANATOMY,
+        "Do not create a presentation board, character sheet, collage, UI, photorealistic image, 3D render, preschool style, logo or watermark. No duplicated characters.",
     ]
     if looks:
         parts.append("Keep these story references accurate: " + "; ".join(looks) + ".")
     return " ".join(part for part in parts if part)
+
+
+def packaging_gate(meta: "LongMetadata", script: dict, system: str, request: str, providers: Providers) -> "LongMetadata":
+    """Titles and thumbnail words that fail the packaging rules are written again ONCE with the reasons; what still fails is kept in `meta.packaging_notes` (nothing is dropped, the kit is never empty)."""
+    found = packaging_check.audit(meta.titles, [c.text for c in meta.thumbnails], script)
+    if found["titles"] or found["thumbnails"]:
+        again = request + ("\n\nIMPORTANT: these were rejected by the packaging rules, write them again (all 5 titles and all 3 thumbnails, keep what was fine):\n"
+                           + packaging_check.feedback(meta.titles, [c.text for c in meta.thumbnails], found)
+                           + "\nEvery title and headline needs a NUMBER or two words of this video's own subject, no pointing word at the start, titles at most 70 characters.")
+        try:
+            retry = LongMetadata.model_validate_json(ask_json(providers, system, again, LongMetadata.model_json_schema()))
+            subject = packaging_check.subject_words(script)
+            for index in found["titles"]:  # a failing title is replaced by a passing new one (one that is not used yet)
+                spare = next((t for t in map(clean, retry.titles) if t and t not in meta.titles and not packaging_check.title_problems(t, script, subject) and not TITLE_CLICHE.search(t)), None)
+                if spare:
+                    meta.titles[index] = spare
+            for index in found["thumbnails"]:
+                spare = next((c for c in retry.thumbnails if clean(c.text or c.big) and not packaging_check.thumbnail_problems(clean(c.text or f"{c.big} {c.small}"), script, subject)
+                              and not CLICHE.search(c.text or c.big)), None)
+                if spare and index < len(meta.thumbnails):
+                    old = meta.thumbnails[index]
+                    big, small = clean(spare.big), clean(spare.small)
+                    meta.thumbnails[index] = old.model_copy(update={"text": clean(spare.text) or f"{big} {small}".strip(), "big": big, "small": small, "why": clean(spare.why) or old.why})
+        except Exception:  # the first answers stay; the notes below say what is weak
+            pass
+        meta.thumbnail_text = meta.thumbnails[0].text
+        found = packaging_check.audit(meta.titles, [c.text for c in meta.thumbnails], script)
+    meta.packaging_notes = packaging_check.notes(found, meta.titles, [c.text for c in meta.thumbnails])
+    return meta
 
 
 def render_text(meta: LongMetadata) -> str:
@@ -485,6 +564,7 @@ def render_text(meta: LongMetadata) -> str:
     thumbs = "\n".join(f"{index}. {item.text}   ({item.why})" for index, item in enumerate(meta.thumbnails, start=1))
     return (
         f"TITLE OPTIONS\n{titles}\n\nDESCRIPTION\n{meta.description}\n\nHASHTAGS\n{' '.join(meta.hashtags)}\n\nTAGS (paste into the Tags box)\n{', '.join(meta.tags)}\n\n"
+        + (("PACKAGING CHECK (what the rules still dislike - fix before uploading)\n" + "\n".join(f"- {item}" for item in meta.packaging_notes) + "\n\n") if meta.packaging_notes else "") +
         f"PINNED COMMENT\n{meta.pinned_comment}\n\nTHUMBNAIL TEXTS\n{thumbs}\n\nBEST UPLOAD TIME\n{meta.upload_time}\nCATEGORY: {meta.category}\n\n"
         f"SHORTS TO CUT FROM THIS VIDEO\n{shorts}\n\nSTRATEGY\n{meta.strategy}\n"
         + (("\nEXTERNAL-AI THUMBNAIL PROMPTS (attach both reference images, paste one prompt into your image AI, then upload the result in YouTube Studio)\n" + "\n\n".join(f"{i}. {p}" for i, p in enumerate(meta.thumbnail_prompts, start=1)) + "\n") if meta.thumbnail_prompts else "")

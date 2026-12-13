@@ -5,7 +5,7 @@ Two kinds:
     keeps the final answer back and ends on an unanswered question; then an end card says "the whole story is in the full video on the channel".
   - a PART: the lines of one part of the story (up to 50 seconds), cut where it still holds the viewer, with the same end card.
 Both use the REAL narration of the long video (the same voice, the same words and timing, cut line by line), new pictures drawn natively in 9:16 from the lines'
-own picture notes (the story's people are kept the same with their character sheets), the music and sounds of the story, and word-by-word captions.
+own picture notes (the story's people are kept the same with their character sheets), and the music and sounds of the story.
 
 A Short is a small project in <long video>/shorts/<id>/ with its own state: pictures, an approval of the pictures, then the render. Nothing is uploaded unless the user presses Upload."""
 import json
@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from ..config import get_config
 from . import cast as casting
 from . import explainer as ex
-from . import editing_director, foley
+from . import continuity, editing_director, foley
 from .cloudflare_images import CloudflareImages, ImageFlagged, ImageQuotaExhausted
 from .explainer_story import flat_beats
 from .sound_design import SoundDesigner
@@ -179,8 +179,8 @@ def plan_part(script: dict, timeline: dict, section: int) -> dict:
 
 
 # ---------------------------------------------------------------- pictures
-def portrait_prompt(script: dict, beat: dict, variant: int, people_text: str) -> str:
-    prompt = ex.build_image_prompt({**beat, "variant": variant}, script["setting"], get_config().explainer_character_look, False, people_text)
+def portrait_prompt(script: dict, beat: dict, variant: int, people_text: str, theme: str = "") -> str:
+    prompt = ex.build_image_prompt({**beat, "variant": variant}, script["setting"], get_config().explainer_character_look, False, people_text, style=ex.visual_themes.style_text(theme, True))
     return prompt.replace("Wide 16:9 landscape composition.", "Tall 9:16 portrait composition: the main subject large in the middle of the frame, room above and below, filling the whole tall frame.")
 
 
@@ -194,11 +194,15 @@ def stage_images(project_id: str, short_id: str, script: dict) -> None:
     beats = {b["number"]: b for b in flat_beats(script)}
     todo = [n for n in short["beats"] if not image_file(project_id, short_id, n).is_file()]
     total, done = len(short["beats"]), len(short["beats"]) - len(todo)
+    namer = ex.sheet_namer()
     for number in todo:
         write_short(project_id, short_id, stage="images", message=f"Drawing picture {done + 1} of {total} (tall 9:16)", progress=5 + round(55 * done / max(total, 1)), images={"done": done, "total": total})
         beat = beats[number]
-        people = casting.people_in(script, number)
-        sheets = [casting.sheet_path(root, person) for person in people if casting.sheet_path(root, person).is_file()]
+        people = casting.people_in_picture(script, beat)
+        close_up = ex.is_fear_moment(beat, "x" if people else "") or "close" in beat.get("image_prompt", "").lower()
+        sheets = [ref for ref in (casting.pick_reference(root, person, continuity.face_of(script, number, person["name"]) or beat.get("delivery", ""),
+                                                         continuity.body_of(script, number, person["name"]) or beat.get("image_prompt", ""), close_up, namer)
+                                  for person in people) if ref]  # ONE drawing of each person's sheet (the face or pose this moment needs), never the whole sheet
         with_bink = beat.get("bink", "none") != "none" and reference.is_file()
         bink_reference = ex.bink_pose(beat.get("bink", ""), beat.get("delivery", ""), beat.get("image_prompt", "")) if with_bink else None
         variant = short.get("variants", {}).get(str(number), 0)
@@ -207,9 +211,9 @@ def stage_images(project_id: str, short_id: str, script: dict) -> None:
         text = casting.prompt_part(people, bool(sheets))
         try:
             try:
-                client.generate(portrait_prompt(script, beat, variant, text), target, bink_reference if with_bink else (sheets[0] if sheets else None), *([sheets if with_bink else sheets[1:]] if sheets else []))
+                client.generate(portrait_prompt(script, beat, variant, text, ex.project_theme(ex.state_or_empty(project_id))), target, bink_reference if with_bink else (sheets[0] if sheets else None), *([sheets if with_bink else sheets[1:]] if sheets else []))
             except ImageFlagged:  # the filter dislikes this picture: the same scene without the mascot
-                client.generate(portrait_prompt(script, {**beat, "bink": "none"}, variant, text), target, sheets[0] if sheets else None, *([sheets[1:]] if sheets else []))
+                client.generate(portrait_prompt(script, {**beat, "bink": "none"}, variant, text, ex.project_theme(ex.state_or_empty(project_id))), target, sheets[0] if sheets else None, *([sheets[1:]] if sheets else []))
         except ImageQuotaExhausted as exc:
             raise Paused("Cloudflare's free daily limit for pictures is used up. This Short continues by itself after the reset (05:30 India time).", ex.next_midnight_utc()) from exc
         done += 1
@@ -228,7 +232,7 @@ def read_pcm(path: Path) -> tuple[bytes, int]:
         return handle.readframes(handle.getnframes()), handle.getframerate()
 
 
-def cut_voice(project_id: str, numbers: list[int], timeline: dict, romans: dict, destination: Path) -> tuple[dict, float]:
+def cut_voice(project_id: str, numbers: list[int], timeline: dict, destination: Path) -> tuple[dict, float]:
     """The narration of these lines, cut out of the long voice and joined (with the words' times moved to the new clock). Returns (timeline of the Short, seconds of speech)."""
     pcm, rate = read_pcm(ex.project_dir(project_id) / "audio" / "voice.wav")
     frames = bytearray(b"\x00\x00" * round(LEAD * rate))
@@ -240,12 +244,9 @@ def cut_voice(project_id: str, numbers: list[int], timeline: dict, romans: dict,
         offset = len(frames) / 2 / rate
         frames.extend(pcm[round(start * rate) * 2:round(end * rate) * 2])
         words = []
-        for index, word in enumerate(timeline["beats"][number].get("words", [])):
+        for word in timeline["beats"][number].get("words", []):
             if start - 0.06 <= word["start"] <= end + 0.05:
-                spoken = {**word, "start": word["start"] - start + offset, "end": min(word["end"], end) - start + offset}
-                if number in romans and index < len(romans[number]):
-                    spoken["roman"] = romans[number][index]
-                words.append(spoken)
+                words.append({**word, "start": word["start"] - start + offset, "end": min(word["end"], end) - start + offset})
         spans[number] = {"start": offset, "end": len(frames) / 2 / rate, "words": words}
     seconds = len(frames) / 2 / rate
     frames.extend(b"\x00\x00" * round((0.5 + END_CARD_SECONDS) * rate))  # a breath, then the end card is silent for the voice (the music goes on)
@@ -314,8 +315,7 @@ def render(project_id: str, short_id: str, script: dict, timeline: dict) -> Path
     work.mkdir(exist_ok=True)
     write_short(project_id, short_id, stage="sound", progress=62, message="Cutting the voice and composing the sound")
     beats = flat_beats(script)
-    romans = ex.caption_spelling(root, beats, timeline) if config.explainer_captions else {}
-    short_timeline, speech_seconds = cut_voice(project_id, short["beats"], timeline, romans, work / "voice.wav")
+    short_timeline, speech_seconds = cut_voice(project_id, short["beats"], timeline, work / "voice.wav")
     plan = (foley.read_plan(root / "audio") or {}).get("beats", [])
     events, beds = foley.schedule([entry for entry in plan if entry["beat"] in short["beats"]], {"total": short_timeline["total"], "beats": short_timeline["beats"]})
     track = None
@@ -328,6 +328,7 @@ def render(project_id: str, short_id: str, script: dict, timeline: dict) -> Path
     selected_beats = [beat for beat in beats if beat["number"] in short["beats"]]
     edit_plan = editing_director.load_or_create(folder, selected_beats, short_timeline)
     editing_director.apply(shots, edit_plan)
+    ex.apply_depth(project_id, script, selected_beats, shots, vertical=True)  # the end card is added below, after this: it is text and stays flat
     write_short(project_id, short_id, editing_summary=edit_plan["summary"])
     last = short["beats"][-1]
     card = work / "end_card.jpg"
@@ -343,7 +344,7 @@ def render(project_id: str, short_id: str, script: dict, timeline: dict) -> Path
     )
     write_short(project_id, short_id, stage="rendering", progress=75, message=f"Rendering the Short ({len(shots)} shots)")
     editor = VideoEditor(config.ffmpeg_executable, config.ffprobe_executable, Path(config.fonts_dir))
-    final, duration = editor.render(title="", shots=shots, audio=audio, resolution=RESOLUTION, project_root=folder, overlay=True)
+    final, duration = editor.render(title="", shots=shots, audio=audio, resolution=RESOLUTION, project_root=folder)
     write_short(project_id, short_id, duration=round(duration, 1), music=[Path(name).stem for name in getattr(designer, "last_tracks", [])])
     return final
 
@@ -373,8 +374,8 @@ def run(project_id: str, short_id: str) -> None:
         script, timeline = ex.read_script(project_id), ex.load_timeline(project_id)
         write_short(project_id, short_id, status="running", error=None, resume_after=None, gate=None)
         stage_images(project_id, short_id, script)
-        if not short.get("approved") and not short.get("auto_approve"):
-            write_short(project_id, short_id, status="awaiting_approval", stage="pictures", gate="images", progress=60, message="Look at the pictures. Make a new one if you do not like it, then approve to make the Short.")
+        if not short.get("approved"):
+            write_short(project_id, short_id, status="awaiting_approval", stage="pictures", gate="images", auto_approve=False, progress=60, message="Look at the pictures. Make a new one if you do not like it, then approve to make the Short.")
             return
         with ex._render_slot:
             render(project_id, short_id, script, timeline)
@@ -405,7 +406,7 @@ def start(project_id: str, short_id: str) -> bool:
     return True
 
 
-def create(project_id: str, kind: str, section: int | None = None, auto_approve: bool = False) -> dict:
+def create(project_id: str, kind: str, section: int | None = None) -> dict:
     if kind not in ("trailer", "part"):
         raise ValueError("A Short is a trailer or a part of the story")
     script = ex.read_script(project_id)
@@ -424,7 +425,7 @@ def create(project_id: str, kind: str, section: int | None = None, auto_approve:
     short_id = new_short_id(project_id)
     short_dir(project_id, short_id).mkdir(parents=True)
     state = write_short(project_id, short_id, id=short_id, kind=kind, section=section, title=plan["title"], tease=plan["tease"], beats=plan["beats"], seconds=round(seconds_of(timeline, plan["beats"]), 1),
-                        auto_approve=auto_approve, approved=False, variants={}, status="queued", stage="queued", progress=0, message="Waiting to start", created_at=datetime.now(timezone.utc).isoformat())
+                        auto_approve=False, approved=False, variants={}, status="queued", stage="queued", progress=0, message="Waiting to start", created_at=datetime.now(timezone.utc).isoformat())
     start(project_id, short_id)
     return state
 

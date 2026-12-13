@@ -22,9 +22,13 @@ def test_a_short_video_stops_at_each_review_step_until_it_is_approved(tmp_path):
     assert short_review.grant(tmp_path) is None  # nothing is waiting any more: nothing to approve
 
 
-def test_a_video_started_without_stops_never_waits(tmp_path):
+def test_an_old_auto_approve_flag_cannot_skip_legacy_short_reviews(tmp_path):
     short_review.write(tmp_path, auto=True)
     for gate in ("script", "images", "voice"):
+        with pytest.raises(AwaitingApproval) as stop:
+            PipelineOrchestrator._gate(tmp_path, gate)
+        assert stop.value.gate == gate
+        assert short_review.grant(tmp_path) == gate
         PipelineOrchestrator._gate(tmp_path, gate)
 
 

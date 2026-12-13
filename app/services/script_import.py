@@ -60,12 +60,13 @@ def _split_long(line: str, number: int) -> list[str]:
     return beats
 
 
-HEADERS = ("TITLE_HINDI", "TITLE", "FORMAT", "HOOK_TITLE", "MOOD", "SETTING", "HEALTH", "CHARACTERS", "CAST", "OBJECTS", "SUMMARY", "MORAL")
+PUBLISH_HEADERS = ("PUBLISH_TITLE", "PUBLISH_DESCRIPTION", "PUBLISH_TAGS", "PUBLISH_HASHTAGS", "THUMBNAIL_TEXT", "THUMBNAIL_SCENE")
+HEADERS = ("TITLE_HINDI", "TITLE", "FORMAT", "HOOK_TITLE", "MOOD", "SETTING", "HEALTH", "CHARACTERS", "CAST", "OBJECTS", "SUMMARY", "MORAL", *PUBLISH_HEADERS)
 ANY_HEADER = re.compile(r"^(" + "|".join(HEADERS) + r")\s*[:：]\s*(.*)$", re.IGNORECASE)
 SCRIPT_MARK = re.compile(r"^[#*_\s]*(SCRIPT|BEATS)[*_\s]*(?:[:：\-–]|$)[*_\s]*(.*)$", re.IGNORECASE)  # "SCRIPT:", "**Script:**", "## SCRIPT", "SCRIPT: first line"
 HOOK_HEADER = re.compile(r"^[*_\s]*HOOK_TITLE\s*[:：]", re.IGNORECASE | re.MULTILINE)
 SPEAKER = re.compile(r"^([^:：“\"]{1,40})[:：]\s*(.+)$")
-NOTE = re.compile(r"^\s*(picture|pic|visual|image|scene|तस्वीर|voice|delivery|आवाज़|आवाज)\s*[:：]\s*(.+)$", re.IGNORECASE)
+NOTE = re.compile(r"^\s*(picture|pic|visual|image|scene|तस्वीर|voice|delivery|आवाज़|आवाज|parallax|depth|layers|pause|stock|diagram|footage)\s*[:：]\s*(.+)$", re.IGNORECASE)
 NARRATORS = {"narrator", "narration", "वाचक", "नैरेटर", "कथावाचक"}
 GENDERS = {"male": "male", "man": "male", "boy": "male", "पुरुष": "male", "female": "female", "woman": "female", "girl": "female", "महिला": "female", "स्त्री": "female"}
 AGES = {"child": "child", "kid": "child", "बच्चा": "child", "young": "young", "युवा": "young", "adult": "adult", "old": "old", "बूढ़ा": "old", "बुज़ुर्ग": "old"}
@@ -138,6 +139,22 @@ def _spoken(line: str, number: int) -> list[dict]:
         note = NOTE.match(piece)
         if note:
             kind = note.group(1).lower()
+            if kind in ("parallax", "depth"):  # `|| parallax: off | on | truck | arc | dolly_in | dolly_out | rise | drift`
+                notes["parallax"] = clean(note.group(2)).lower().replace(" ", "_").replace("-", "_")
+                continue
+            if kind == "pause":  # `|| pause: 2` seconds of silence before this line (the picture stays, the music rises): a place to look at what was just said
+                try:
+                    notes["pause"] = max(0.0, min(4.0, float(re.sub(r"[^0-9.]", "", note.group(2)) or 0)))
+                except ValueError:
+                    pass
+                continue
+            if kind in ("stock", "diagram", "footage"):  # `|| stock: ancient ruins` / `|| diagram: human heart`: the writer asks for real footage / a real diagram here
+                notes["media"] = "diagram" if kind == "diagram" else "stock"
+                notes["stock_query"] = clean(note.group(2))
+                continue
+            if kind == "layers":
+                notes["layers"] = clean(note.group(2))
+                continue
             notes["voice" if kind in ("voice", "delivery", "आवाज़", "आवाज") else "picture"] = clean(note.group(2))
     impact = line.startswith("!")
     line = BULLET.sub("", line.lstrip("!").strip())
@@ -247,6 +264,12 @@ def parse(text: str, format_hint: str | None = None) -> dict:
         head["TITLE"] = _inferred_title(loose or [beat for section in sections for beat in section["beats"]])
     sections = _sections_for(loose, short) + sections
     parsed = _checked(head, [section for section in sections if section["beats"]], short=short)
+    if head.get("PUBLISH_TITLE"):
+        if len(head["PUBLISH_TITLE"]) > 100:
+            raise ScriptFormatError("PUBLISH_TITLE must fit within 100 characters.")
+        if not all(head.get(key) for key in ("PUBLISH_DESCRIPTION", "THUMBNAIL_TEXT", "THUMBNAIL_SCENE")):
+            raise ScriptFormatError("PUBLISH_TITLE requires PUBLISH_DESCRIPTION, THUMBNAIL_TEXT and THUMBNAIL_SCENE.")
+        parsed["publish_package"] = {key.lower(): head[key] for key in PUBLISH_HEADERS if head.get(key)}
     parsed["characters"] = [person for person in characters if person["name"] and not person.get("object")]
     parsed["objects"] = [{key: value for key, value in item.items() if key != "object"} for item in characters if item["name"] and item.get("object")]
     return parsed
@@ -262,6 +285,11 @@ def _checked(head: dict[str, str], sections: list[dict], short: bool = False) ->
         raise ScriptFormatError(f"The Short has {total} lines, about {round(total * SHORT_SECONDS_PER_BEAT)} seconds. A Short must stay under three minutes (about 40 lines).")
     if not short and total < MIN_BEATS:
         raise ScriptFormatError(f"The script has only {total} lines. A video needs at least {MIN_BEATS} (about {round(MIN_BEATS * SECONDS_PER_BEAT / 60, 1)} minutes); a 6 minute video has about 55.")
+    least = get_config().explainer_import_min_minutes
+    if not short and least and total >= MIN_BEATS and total * SECONDS_PER_BEAT / 60 < least:
+        words = sum(len(beat["text"].split()) for section in sections for beat in section["beats"])
+        raise ScriptFormatError(f"The script is too short for a long video: {total} lines, {words} words, about {total * SECONDS_PER_BEAT / 60:.1f} minutes. "
+                                f"Write at least {round(least * 60 / SECONDS_PER_BEAT)} lines (about {round(least * 60 / SECONDS_PER_BEAT * 12)} words, {least:g}+ minutes): see backend/docs/SCRIPT_BRIEF.md.")
     if total > MAX_BEATS:
         raise ScriptFormatError(f"The script has {total} lines, more than the {MAX_BEATS} a video can hold. Split it into two videos.")
     warnings = []
@@ -297,7 +325,7 @@ For every numbered line return one entry with the same `n`:
 - `image_prompt`: ONE dense English sentence describing what is visible in the picture for that line: the place, the objects and props, the lighting and the composition. Show what the line is about, big and clear. Follow the story: the setting, the people and the objects must match what the lines say. Change the place when the story moves, and vary the shots (wide, close-up, from above). Use a clear visual metaphor for abstract ideas. Never ask for written words, numbers, logos or real people's faces. Never a living room or a TV or screen showing the subject. {picture_rules}
 - `bink`: "none" in most beats. {character} is shown ONLY where he is needed: when he speaks to the viewer, explains or points something out, or reacts at a key moment (a surprise, a joke, a question). Then give one English phrase for what he does and feels (for example "points at the cave painting with an amazed face"). Never in story scenes, scenery, close-ups of the subject, diagram pictures or scenes about real people and events: the story itself is the picture there. At most 2 of every 10 beats, and never in two beats in a row.
 - `impact`: true for the single biggest reveal of this section (at most one line), otherwise false.
-- `media`: "image" (a cartoon picture, the normal case), "stock" (a real video clip on a TV next to {character}) or "diagram" (a real drawing or diagram of the thing). Use "diagram" when the viewer must see what something really looks like or how it is built; use "stock" for something real that moves and is easy to find on a free stock-video site (a place, ruins, nature, the sky). Together at most one line in three, never two in a row. Story scenes, dialogue and {character}'s actions are always "image".
+- `media`: "image" (a cartoon picture, the normal case), "stock" (a real video clip on a TV next to {character}) or "diagram" (a real drawing or diagram of the thing). Use "diagram" when the viewer must see what something really looks like or how it is built; use "stock" for something real that moves and is easy to find on a free stock-video site (a place, ruins, nature, the sky). Aim for about one line in four (at most one in three), never two in a row; a video with no real footage or diagram at all is wrong. Story scenes, dialogue and {character}'s actions are always "image".
 - `stock_query`: for a stock or diagram line ONE or TWO plain English words used as tags (for example "old book", "human heart"); empty otherwise.
 - `show_label`: for the ONE line of this section that states its most important fact (never in the first section), 2 to 4 plain words that name that fact; empty for every other line.
 A line may end with (WRITER'S PICTURE: ...): then its `image_prompt` shows exactly that moment and only adds the details (place, era, light, people, composition). A line with (WRITER'S VOICE: ...) keeps that feeling in `delivery`.
@@ -311,7 +339,7 @@ SHORT_DIRECTOR_NOTE = (
     "Each picture is a tall 9:16 frame with one strong subject, large and close, readable on a phone."
 )
 
-SETTING_SYSTEM ="You describe the look of the pictures of a video. Reply with one JSON object {\"setting\": \"...\"}: ONE English sentence (Latin letters) about the colour mood, the era and the kinds of places the pictures travel through, never one single room."
+SETTING_SYSTEM ="You describe the look of the pictures of a video. Reply with one JSON object {\"setting\": \"...\"}: ONE English sentence (Latin letters): FIRST the exact era and place of the story and what belongs to that time (clothes, buildings, tools, technology; for a story about the past, say so plainly and add that nothing modern appears), THEN the colour mood and the kinds of places the pictures travel through, never one single room."
 
 
 class Direction(BaseModel):
@@ -399,12 +427,15 @@ def build(
             d = directions[n]
             beats.append({
                 **({"speaker_hint": beat["speaker"]} if beat.get("speaker") else {}),
+                **({"parallax": beat["parallax"]} if beat.get("parallax") else {}),  # the writer's own depth direction for this line
+                **({"layers": beat["layers"]} if beat.get("layers") else {}),
                 "text": beat["text"], "delivery": beat.get("voice") or clean(d.delivery) or "curious, warm storytelling",
                 "image_prompt": f"{beat['picture'].rstrip('.')}. {clean(d.image_prompt)}" if beat.get("picture") else clean(d.image_prompt),  # the writer's own picture comes first
                 "bink": "none" if not d.bink or d.bink.strip().lower() in ("none", "no", "n/a", "") else clean(d.bink),
-                "impact": n == reveal, "pause_before": 0.6 if n == 1 else 0.0,
+                "impact": n == reveal, "pause_before": max(0.6 if n == 1 else 0.0, beat.get("pause", 0.0)),
                 "show_label": clean(d.show_label)[:40] if n > 1 else "",
-                "media": d.media if d.media in ("stock", "diagram") and clean(d.stock_query) else "image", "stock_query": clean(d.stock_query) if d.media in ("stock", "diagram") else "",
+                **({"media": beat["media"], "stock_query": beat["stock_query"], "writer_media": True} if beat.get("media") else  # the writer asked for real footage / a diagram here: it wins
+                   {"media": d.media if d.media in ("stock", "diagram") and clean(d.stock_query) else "image", "stock_query": clean(d.stock_query) if d.media in ("stock", "diagram") else ""}),
             })
         mood = section["mood"] if section["mood"] in MUSIC_MOODS else section_mood(result.mood, default_mood)
         sections.append({"heading": section["heading"], "summary": "", "mood": mood, "beats": beats})
@@ -421,4 +452,5 @@ def build(
         **({"hook_title": parsed["hook_title"]} if parsed.get("hook_title") else {}),
         **({"written_cast": parsed["characters"]} if parsed.get("characters") else {}),
         **({"objects": parsed["objects"]} if parsed.get("objects") else {}),
+        **({"publish_package": parsed["publish_package"]} if parsed.get("publish_package") else {}),
     }

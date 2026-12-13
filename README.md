@@ -4,6 +4,10 @@ FastAPI application, background production workers and all runtime media assets.
 
 ## Local commands
 
+From the repository root, double-click `start.bat`. It installs missing dependencies on the first run, starts the backend and frontend, waits until both are ready, and opens the studio. Later starts use the same file with no setup step.
+
+For manual backend development:
+
 ```powershell
 cd backend
 .\scripts\setup.ps1

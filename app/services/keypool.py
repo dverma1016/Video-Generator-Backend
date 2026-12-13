@@ -5,8 +5,8 @@ If the answer says "quota used up", that key is put aside (until the reset for d
 and the same request is sent again with the next key. With a single key nothing changes at all.
 
 .env:
-  GEMINI_API_KEY, GEMINI_API_KEY_2 .. _5      (same for GROQ_API_KEY)
-  CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN, then the same names with _2 .. _5"""
+  GEMINI_API_KEY, GEMINI_API_KEY_2 .. _20      (same for GROQ_API_KEY)
+  CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN, then the same names with _2 .. _20"""
 import logging
 import json
 import math
@@ -31,7 +31,7 @@ _installed = False
 USAGE_FILE = Path(__file__).resolve().parents[2] / "data" / "api_quota_usage.json"
 CLOUDFLARE_DAILY_NEURONS = 10_000.0
 
-ACCOUNT_SUFFIXES = ("", "_2", "_3", "_4", "_5")  # account 1 has no suffix; accounts 2-5 in .env end with _2 .. _5
+ACCOUNT_SUFFIXES = ("",) + tuple(f"_{n}" for n in range(2, 21))  # account 1 has no suffix; accounts 2-20 in .env end with _2 .. _20
 DAILY_HINTS = ("perday", "per day", "daily", "tokens per day", "requests per day", "4006")
 MINUTE_BLOCK = 65.0
 DAILY_BLOCK = 3600.0  # for Gemini / Groq: look again after an hour (their reset time is not told in the answer)
@@ -136,7 +136,7 @@ def _multipart_value(files: object, name: str, fallback: int) -> int:
     return fallback
 
 
-def _estimated_cloudflare_neurons(url: str, files: object) -> float:
+def _estimated_cloudflare_neurons(url: str, files: object, body: object = None) -> float:
     """Estimate from Cloudflare's published per-tile/megapixel model prices.
 
     Workers AI does not return the account's live neuron balance in inference responses,
@@ -150,13 +150,16 @@ def _estimated_cloudflare_neurons(url: str, files: object) -> float:
         megapixels = max(0.01, width * height / 1_000_000)
         output = 1363.64 + max(0.0, megapixels - 1.0) * 181.82
         return output + references * 181.82
+    if "flux-1-schnell" in url:  # 1024x1024 = 4 tiles of 512x512: 4.80 per tile + 9.60 per step
+        steps = int(body.get("steps", 4)) if isinstance(body, dict) else 4
+        return 4 * 4.8 + steps * 9.6
     if "flux-2-klein-4b" in url:
         tiles = math.ceil(width / 512) * math.ceil(height / 512)
         return tiles * 26.05 + references * 4 * 5.37
     return 0.0
 
 
-def _record_cloudflare(account: str, response: httpx.Response, url: str, files: object) -> None:
+def _record_cloudflare(account: str, response: httpx.Response, url: str, files: object, body: object = None) -> None:
     now = datetime.now(timezone.utc).isoformat()
     used_up, _ = _is_quota("cloudflare", response)
     with _lock:
@@ -170,7 +173,7 @@ def _record_cloudflare(account: str, response: httpx.Response, url: str, files: 
         row["last_used"] = now
         if response.status_code == 200:
             row["successful_images"] += 1
-            row["estimated_neurons"] = round(float(row.get("estimated_neurons", 0)) + _estimated_cloudflare_neurons(url, files), 2)
+            row["estimated_neurons"] = round(float(row.get("estimated_neurons", 0)) + _estimated_cloudflare_neurons(url, files, body), 2)
             row["last_error"] = None
         else:
             row["failed_requests"] += 1
@@ -481,7 +484,7 @@ def _post(url, *args, **kwargs):
     def record(response, account, key, request_url):
         try:
             if service == "cloudflare":
-                _record_cloudflare(account, response, request_url, kwargs.get("files"))
+                _record_cloudflare(account, response, request_url, kwargs.get("files"), kwargs.get("json"))
             elif key in profile_by_key:
                 _record_provider(service, profile_by_key[key], response, request_url, kwargs.get("json"))
         except (OSError, ValueError):

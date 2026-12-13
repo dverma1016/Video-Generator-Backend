@@ -1,9 +1,9 @@
 """Real reference pictures (anatomy drawings, maps, old diagrams) for beats that explain what something really looks like.
 
 Sources, tried one after the other until one has a good picture (so a site that is down never blocks a beat):
-  1. Wikimedia Commons  2. Openverse (several museums and libraries)  3. Pixabay illustrations and vectors (the key that is already in .env)
+  1. Wikimedia Commons  2. Openverse (including NASA and Smithsonian)  3. Pixabay illustrations, vectors and photos
 Only licences that YouTube monetisation can live with are accepted: public domain / CC0 and CC BY (credit required, written into the video description);
-Pixabay's own licence needs no credit. Never NonCommercial, NoDerivatives or ShareAlike pictures, never adult content, never photos of people.
+Pixabay's licence does not require credit. NonCommercial, NoDerivatives and ShareAlike files are excluded.
 A search that finds nothing anywhere returns None: the beat then gets an AI picture."""
 import json
 import re
@@ -20,7 +20,7 @@ HEADERS = {"User-Agent": "BINKStudio/1.0 (educational video tool)"}
 SOURCES = "wellcome_collection,rawpixel,wikimedia,svgsilh,nasa,smithsonian,met,cleveland,europeana,nypl,rijksmuseum,brooklynmuseum"
 STOP = {"a", "an", "the", "of", "in", "on", "and", "with", "to", "for"}
 BAD_WORDS = ("nude", "naked", "sex", "porn", "gore", "surgery photo", "autopsy", "corpse", "logo", "trademark")
-FREE_LICENCES = ("cc0", "pdm", "by", "pixabay")
+FREE_LICENCES = frozenset(("cc0", "pdm", "by", "pixabay"))
 _DOWN: dict[str, float] = {}  # site -> do not ask it again before this moment
 
 
@@ -32,9 +32,12 @@ def _get(url: str, **kwargs) -> httpx.Response:
     response = None
     for attempt in range(2):
         try:
-            response = httpx.get(url, headers=HEADERS, timeout=15, **kwargs)
+            response = httpx.get(url, headers=HEADERS, timeout=8, **kwargs)
         except httpx.HTTPError:
             response = None
+        if response is not None and response.status_code in (401, 403):
+            _DOWN[host] = time.monotonic() + 300
+            return response
         if response is not None and response.status_code < 500 and response.status_code != 429:
             return response
         time.sleep(1.5 * (attempt + 1))
@@ -42,11 +45,14 @@ def _get(url: str, **kwargs) -> httpx.Response:
     raise RuntimeError(f"{url.split('/')[2]} is not answering ({response.status_code if response is not None else 'no connection'})")
 
 
-def _usable(hit: dict, words: list[str]) -> bool:
+def _usable(hit: dict, words: list[str], licenses: frozenset[str]) -> bool:
     text = f"{hit.get('title') or ''} {' '.join(tag.get('name', '') for tag in hit.get('tags') or [])}".lower()
     if any(bad in text for bad in BAD_WORDS) or hit.get("mature"):
         return False
-    if (hit.get("license") or "").lower() not in FREE_LICENCES:
+    license_id = (hit.get("license") or "").lower()
+    if license_id not in licenses or not (hit.get("url") or "").startswith("https://"):
+        return False
+    if license_id == "by" and (not hit.get("foreign_landing_url") or not hit.get("license_version")):
         return False
     width, height = hit.get("width") or 0, hit.get("height") or 0
     if (width and width < 700) or (height and height < 500):
@@ -68,7 +74,9 @@ def _score(hit: dict) -> int:
 def _licence(short_name: str) -> tuple[str, str]:
     """Wikimedia's licence text -> (our licence key, version) or ('', '') when we may not use it."""
     name = short_name.lower().replace("-", " ").strip()
-    if name.startswith("cc0") or name in ("public domain", "pd") or name.startswith("pd ") or "public domain" in name:
+    if re.fullmatch(r"cc0(?:\s+1\.0)?", name):
+        return "cc0", "1.0"
+    if name in ("public domain", "public domain mark", "public domain mark 1.0", "pd"):
         return "pdm", ""
     match = re.fullmatch(r"cc by (\d\.\d)", name)
     return ("by", match.group(1)) if match else ("", "")
@@ -93,8 +101,9 @@ def _commons(words: list[str]) -> list[dict]:
     return hits
 
 
-def _openverse(words: list[str]) -> list[dict]:
-    response = _get(API_URL, params={"q": " ".join(words), "license": "cc0,pdm,by", "source": SOURCES, "page_size": 20, "mature": "false", "extension": "png,jpg,jpeg"})
+def _openverse(words: list[str], licenses: frozenset[str]) -> list[dict]:
+    response = _get(API_URL, params={"q": " ".join(words), "license": ",".join(sorted(licenses)),
+                                    "source": SOURCES, "page_size": 20, "mature": "false", "extension": "png,jpg,jpeg"})
     if response.status_code >= 400:
         raise RuntimeError(f"Openverse refused the request ({response.status_code})")
     return response.json().get("results", [])
@@ -102,77 +111,86 @@ def _openverse(words: list[str]) -> list[dict]:
 
 def _pixabay(words: list[str], key: str) -> list[dict]:
     hits = []
-    for kind in ("illustration", "vector"):
+    for kind in ("illustration", "vector", "photo"):
         response = _get(PIXABAY_URL, params={"key": key, "q": " ".join(words)[:100], "image_type": kind, "safesearch": "true", "per_page": 20, "min_width": 1000})
         if response.status_code >= 400:
             raise RuntimeError(f"Pixabay refused the picture search ({response.status_code})")
         for item in response.json().get("hits", []):
             hits.append({"url": item.get("largeImageURL") or item.get("webformatURL"), "title": item.get("tags", ""), "creator": item.get("user", ""), "license": "pixabay", "license_version": "",
-                         "width": item.get("imageWidth"), "height": item.get("imageHeight"), "foreign_landing_url": item.get("pageURL"), "source": "pixabay", "category": "illustration",
+                         "width": item.get("imageWidth"), "height": item.get("imageHeight"), "foreign_landing_url": item.get("pageURL"), "source": "pixabay", "category": kind,
                          "tags": [{"name": tag.strip()} for tag in item.get("tags", "").split(",")]})
     return hits
 
 
-def search(query: str, skip: int = 0, pixabay_key: str = "") -> dict | None:
-    """The best usable picture from the first source that has one. Raises RuntimeError only when no source could answer at all."""
+def _candidates(query: str, skip: int, pixabay_key: str, licenses: frozenset[str], wikimedia: bool, openverse: bool):
     words = [word for word in re.sub(r"[^\w\s]", " ", query.lower()).split() if word not in STOP]
     if not words:
-        return None
-    sources = [("Wikimedia Commons", _commons), ("Openverse", _openverse)]
-    if pixabay_key:
-        sources.append(("Pixabay", lambda chosen: _pixabay(chosen, pixabay_key)))
+        return
+    licenses = licenses & FREE_LICENCES
+    open_licenses = licenses - {"pixabay"}
+    sources = []
+    if wikimedia and open_licenses:
+        sources.append(_commons)
+    if openverse and open_licenses:
+        sources.append(lambda chosen: _openverse(chosen, open_licenses))
+    if pixabay_key and "pixabay" in licenses:
+        sources.append(lambda chosen: _pixabay(chosen, pixabay_key))
     errors, answered = [], False
+    seen = set()
     for chosen in dict.fromkeys([tuple(words), tuple(words[:2])]):
-        for name, source in sources:
+        for source in sources:
             try:
-                hits = [hit for hit in source(list(chosen)) if _usable(hit, list(chosen))]
+                hits = [hit for hit in source(list(chosen)) if _usable(hit, list(chosen), licenses)]
             except RuntimeError as exc:
                 errors.append(str(exc))
                 continue
             answered = True
             hits.sort(key=lambda hit: -_score(hit))
             if hits:
-                return hits[skip % len(hits)]
-    if not answered:
+                start = skip % len(hits)
+                for hit in (hits[start:] + hits[:start])[:3]:
+                    if hit["url"] not in seen:
+                        seen.add(hit["url"])
+                        yield hit
+    if errors and not answered:
         raise RuntimeError("; ".join(dict.fromkeys(errors))[:160])
-    return None
 
 
-def fetch(query: str, destination: Path, ffmpeg: str, skip: int = 0, pixabay_key: str = "") -> dict | None:
-    """Download the best picture for the query as a 1920 px wide jpg at `destination`. Returns the credit data, or None."""
+def search(query: str, skip: int = 0, pixabay_key: str = "", *, licenses: frozenset[str] = FREE_LICENCES,
+           wikimedia: bool = True, openverse: bool = True) -> dict | None:
+    return next(_candidates(query, skip, pixabay_key, licenses, wikimedia, openverse), None)
+
+
+def fetch(query: str, destination: Path, ffmpeg: str, skip: int = 0, pixabay_key: str = "", *,
+          licenses: frozenset[str] = FREE_LICENCES, wikimedia: bool = True, openverse: bool = True) -> dict | None:
+    """Try the next eligible picture, including another source, when a file is unavailable or unreadable."""
     raw = destination.with_suffix(".download")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    hit = None
-    for attempt in range(3):  # a picture whose download is refused (429, a dead link) is skipped: the next best one is taken
-        hit = search(query, skip + attempt, pixabay_key)
-        if not hit:
-            return None
+    for hit in _candidates(query, skip, pixabay_key, licenses, wikimedia, openverse):
         try:
-            with httpx.stream("GET", hit["url"], headers=HEADERS, timeout=120, follow_redirects=True) as response:
+            with httpx.stream("GET", hit["url"], headers=HEADERS, timeout=15, follow_redirects=True) as response:
                 response.raise_for_status()
                 with raw.open("wb") as handle:
                     for chunk in response.iter_bytes(1 << 16):
                         handle.write(chunk)
-            break
+            result = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", str(raw), "-vf", "scale='min(1920,iw)':-2",
+                                     "-frames:v", "1", "-q:v", "2", str(destination)],
+                                    capture_output=True, text=True, timeout=45, check=False)
+            if result.returncode == 0 and destination.is_file():
+                break
+            destination.unlink(missing_ok=True)
         except httpx.HTTPError:
+            continue
+        finally:
             raw.unlink(missing_ok=True)
-            hit = None
-            time.sleep(2)
-    if not hit:
-        return None
-    try:
-        result = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", str(raw), "-vf", "scale='min(1920,iw)':-2", "-frames:v", "1", "-q:v", "2", str(destination)],
-                                capture_output=True, text=True, timeout=120, check=False)
-    finally:
-        raw.unlink(missing_ok=True)
-    if result.returncode != 0 or not destination.is_file():
-        destination.unlink(missing_ok=True)
+    else:
         return None
     kind = (hit.get("license") or "").lower()
     license_name = "Pixabay licence (free, no credit needed)" if kind == "pixabay" else f"{kind.upper()} {hit.get('license_version') or ''}".strip()
     info = {
         "query": query, "kind": "image", "title": re.sub(r"<[^>]+>", "", hit.get("title") or "")[:120], "user": re.sub(r"<[^>]+>", "", hit.get("creator") or "")[:80],
         "license": license_name, "credit_needed": kind == "by", "page": hit.get("foreign_landing_url") or hit.get("url"),
+        "license_url": hit.get("license_url") or (f"https://creativecommons.org/licenses/by/{hit['license_version']}/" if kind == "by" else ""),
         "source": hit.get("source", ""), "file": destination.name, "crop": "",
     }
     destination.with_suffix(".json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")

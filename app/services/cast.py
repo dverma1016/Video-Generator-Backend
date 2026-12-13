@@ -268,6 +268,7 @@ POSES = {  # what the body does -> the pose on the sheet
     "walking": ("walk", "stroll", "trudg", "step"),
     "pointing": ("point",),
 }
+NEAR_POSES = {"kneeling": ("crouching",), "crouching": ("kneeling",), "walking": ("standing",)}
 PARTS_PROMPT = (
     "The picture shows numbered drawings that were cut out of ONE cartoon character's model sheet. For EVERY number answer:\n"
     "- framing: full_body (head to feet), upper_body (head and chest, cut at the waist or higher) or head (head and neck only)\n"
@@ -413,7 +414,9 @@ def pick_reference(root: Path, person: dict, face: str = "", body: str = "", clo
         heads = sorted((p for p in parts if p.get("framing") in ("head", "upper_body")), key=by_view)
         choice = next((p for p in heads if feeling and p.get("expression") == feeling), None) or next((p for p in heads if p.get("expression") == "neutral"), None) or (heads[0] if heads else None)
     if parts and not choice and pose:
-        choice = next((p for p in sorted(parts, key=by_view) if p.get("framing") == "full_body" and p.get("pose") == pose), None)
+        near = {pose, *NEAR_POSES.get(pose, ())}  # a kneeling body named "crouching" by the namer is still the right body
+        full = sorted((p for p in parts if p.get("framing") == "full_body"), key=lambda p: (p.get("pose") != pose, by_view(p)))
+        choice = next((p for p in full if p.get("pose") in near), None)
     if parts and not choice:
         standing = sorted((p for p in parts if p.get("framing") == "full_body" and p.get("pose") in ("standing", "")), key=by_view)
         choice = next((p for p in standing if p.get("expression") == feeling), None) if feeling else None

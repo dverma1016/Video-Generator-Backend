@@ -22,7 +22,7 @@ VARIANTS = (  # a regenerated picture is asked for with a different look, so the
 def read(root: Path) -> dict:
     path = root / REVIEW_FILE
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    return {"auto": False, "approved": [], "gate": None, "variants": {}, "voice_parts": [], "warnings": [], "resume_after": None, **data}
+    return {"approved": [], "gate": None, "variants": {}, "voice_parts": [], "warnings": [], "resume_after": None, **data, "auto": False}
 
 
 def write(root: Path, **changes) -> dict:
@@ -33,7 +33,7 @@ def write(root: Path, **changes) -> dict:
 
 def needs_approval(root: Path, gate: str) -> bool:
     data = read(root)
-    return not data["auto"] and gate not in data["approved"]
+    return gate not in data["approved"]
 
 
 def grant(root: Path) -> str | None:

@@ -1,6 +1,9 @@
 """One-time: log in to your YouTube channel and save the refresh token into backend/.env.
 
-Usage (from the repository root): backend\\.venv\\Scripts\\python backend\\scripts\\youtube_auth.py [--channel binkai]
+Usage (from the repository root): backend\\.venv\\Scripts\\python backend\\scripts\\youtube_auth.py [--channel binkai | --channel both]
+--channel both logs in the two channels one after the other.
+IMPORTANT: if the Google Cloud OAuth consent screen is in "Testing", Google expires the login after 7 DAYS. Set its Publishing status to "In production"
+(Google Cloud Console > APIs & Services > OAuth consent screen > Publish app) once, and the login stays valid until you revoke it.
 --channel binkai logs in the second channel (Bink AI) and saves BINKAI_YOUTUBE_REFRESH_TOKEN; without it, the first channel is used.
 Needs YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET already in backend/.env (a Google Cloud "Desktop app" OAuth client)."""
 import re
@@ -29,8 +32,16 @@ def env_value(name: str) -> str:
 
 def main() -> None:
     channel = sys.argv[sys.argv.index("--channel") + 1] if "--channel" in sys.argv[:-1] else "bink"
+    if channel == "both":
+        for name in ("bink", "binkai"):
+            connect(name)
+        return
+    connect(channel)
+
+
+def connect(channel: str) -> None:
     if channel not in ("bink", "binkai"):
-        sys.exit("Channel must be bink or binkai.")
+        sys.exit("Channel must be bink, binkai or both.")
     prefix = "" if channel == "bink" else "BINKAI_"
     client_id = env_value(f"{prefix}YOUTUBE_CLIENT_ID") or env_value("YOUTUBE_CLIENT_ID")
     secret = env_value(f"{prefix}YOUTUBE_CLIENT_SECRET") or env_value("YOUTUBE_CLIENT_SECRET")
@@ -73,7 +84,15 @@ def main() -> None:
     else:
         text += "\n" + f"{name}={token}" + "\n"
     ENV.write_text(text, encoding="utf-8")
-    print(f"Saved {name} in backend/.env. Restart the backend.")
+    print(f"Saved {name} in backend/.env.")
+    access = httpx.post("https://oauth2.googleapis.com/token", data={"client_id": client_id, "client_secret": secret, "refresh_token": token, "grant_type": "refresh_token"}, timeout=30)
+    mine = httpx.get("https://www.googleapis.com/youtube/v3/channels", params={"part": "snippet", "mine": "true"}, headers={"Authorization": f"Bearer {access.json().get('access_token', '')}"}, timeout=30) if access.status_code == 200 else None
+    items = mine.json().get("items", []) if mine is not None and mine.status_code == 200 else []
+    if items:
+        print(f"Checked: this login uploads to the YouTube channel '{items[0]['snippet']['title']}'. If that is the wrong channel, run this again and pick the right one in the Google window.")
+    else:
+        print("Warning: the login was saved but no YouTube channel could be read with it. Is a channel created on that Google account?")
+    print("Restart the backend (backend\\scripts\\start.ps1) so it uses the new login.")
 
 
 if __name__ == "__main__":

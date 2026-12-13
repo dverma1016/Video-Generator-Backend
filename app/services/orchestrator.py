@@ -12,7 +12,6 @@ from ..config import get_config
 from ..database import SessionLocal
 from ..models import Artifact, Character, Job, Project, Scene
 from . import editing_director, short_review, short_script_import
-from .captions import Providers, build_captions
 from .cloudflare_images import ImageQuotaExhausted
 from .cloudflare_painter import CloudflarePainter
 from .formats import get_format, style_key, style_prompt
@@ -23,6 +22,7 @@ from .explainer import CLOSE_SHOT, MAX_AUTO_RETRIES, pause_for
 from .settings import get_settings
 from .sound_design import SoundDesigner
 from .story_agent import StoryAgent
+from . import parallax_plan
 from .video_editor import Shot, VideoEditor
 from .youtube_meta import create_metadata, metadata_path
 from .voice_agent import VoiceStudio, assemble_voice_track, assign_voices, build_blocks, is_tense, split_names
@@ -306,7 +306,7 @@ class PipelineOrchestrator:
 
     @staticmethod
     def _gate(root: Path, gate: str) -> None:
-        """Stop at a review step until the user approves it (a project started with auto-approve never stops)."""
+        """Stop at a review step until the user approves it."""
         if short_review.needs_approval(root, gate):
             short_review.write(root, gate=gate)
             raise AwaitingApproval(gate, short_review.GATES[gate][1])
@@ -382,8 +382,7 @@ class PipelineOrchestrator:
                 self._update(db, job, stage="images", progress=14, message="Making the pictures (9:16)")
                 self._make_images(db, job, scenes, characters, story_meta, root, settings, cancel, style, span=(14, 40))
                 self._update(db, job, stage="images", progress=40, message="All pictures ready")
-                if not manual:  # in manual mode uploading the pictures is the approval
-                    self._gate(root, "images")
+                self._gate(root, "images")
 
             self._check_cancel(cancel)
             voice_span = (42, 78) if images_first else (14, 40)
@@ -397,32 +396,17 @@ class PipelineOrchestrator:
                 characters = list(db.scalars(select(Character).where(Character.project_id == project_id)))
                 self._update(db, job, stage="images", progress=42, message="Painting cinematic scenes")
                 self._make_images(db, job, scenes, characters, story_meta, root, settings, cancel, style)
+                self._gate(root, "images")
 
             self._check_cancel(cancel)
             beats = {beat["beat_number"]: beat for beat in story_meta["beats"]}
-            texts = {scene.scene_number: scene.narration for scene in scenes}
-            spoken = {number: (texts[number], [word["text"] for word in timeline["beats"][number]["words"]]) for number in texts}
-            romans: dict = {}
-            if project.language == "Hindi":  # English captions are the spoken words themselves; only Hindi needs Roman spelling
-                try:
-                    self._update(db, job, stage="sound", progress=81, message="Spelling the Hinglish captions")
-                    config = get_config()
-                    names = tuple(character["name"] for character in story_meta["characters"])
-                    romans = build_captions(
-                        root, spoken, Providers(config.openai_api_key, config.caption_model, config.gemini_api_key, settings.gemini_text_model, config.groq_api_key, config.groq_model), names,
-                    )
-                    capital = {part.lower(): part for name in names for part in name.split() if len(part) > 2}
-                    romans = {number: [capital.get(word.lower(), word) for word in words] for number, words in romans.items()}  # Ramesh, not ramesh
-                except Exception as exc:  # captions then use the built-in spelling rules
-                    romans = {}
-                    self._update(db, job, stage="sound", progress=81, message=f"Caption spelling by the model was skipped, using the built-in rules: {exc}")
             shots: list[Shot] = []
             previous_image = None
             for scene in scenes:
                 meta = beats.get(scene.scene_number, {})
                 span = timeline["beats"][scene.scene_number]
                 duration = max(0.4, span["end"] - span["start"])
-                words = [{**word, "roman": romans[scene.scene_number][i]} if scene.scene_number in romans else word for i, word in enumerate(span["words"])]
+                words = span["words"]
                 close = root / "images" / f"scene_{scene.scene_number:03d}_b.png"
                 has_close = close.is_file() and scene.image_path != previous_image
                 if has_close:  # wide picture, then the close one (then the wide one closer again for a long scene)
@@ -446,6 +430,8 @@ class PipelineOrchestrator:
                 {
                     "number": scene.scene_number,
                     "text": scene.narration,
+                    "image_prompt": scene.visual_prompt,
+                    "flat_style": parallax_plan.flat_style(style),
                     "delivery": beats.get(scene.scene_number, {}).get("delivery", ""),
                     "impact": bool(beats.get(scene.scene_number, {}).get("impact")),
                     "section": beats.get(scene.scene_number, {}).get("section", 0),
@@ -455,6 +441,10 @@ class PipelineOrchestrator:
             self._update(db, job, stage="editing", progress=80, message="Directing camera motion, transitions and visual treatment")
             edit_plan = editing_director.load_or_create(root, director_beats, timeline)
             editing_director.apply(shots, edit_plan)
+            config = get_config()
+            if config.explainer_parallax:
+                parallax_plan.direct(shots, director_beats, mode="auto", share=config.explainer_parallax_share,
+                                     strength=config.explainer_parallax_strength, vertical=True)
 
             audio = root / "audio" / "voice.wav"
             if settings.sound_design:
@@ -476,7 +466,7 @@ class PipelineOrchestrator:
                 )
 
             self._check_cancel(cancel)
-            self._update(db, job, stage="rendering", progress=86, message="Rendering camera moves, captions and final MP4")
+            self._update(db, job, stage="rendering", progress=86, message="Rendering camera moves and final MP4")
             editor = VideoEditor(settings.ffmpeg_executable, settings.ffprobe_executable, Path(settings.fonts_dir))
             final, duration = editor.render(
                 title=story_meta.get("hook_title") or project.title, highlight=story_meta.get("hook_highlight", ""),

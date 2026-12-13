@@ -68,9 +68,9 @@ def test_the_voice_is_cut_line_by_line_and_the_words_move_to_the_new_clock(tmp_p
         handle.setsampwidth(2)
         handle.setframerate(rate)
         handle.writeframes(b"\x01\x00" * int(timeline["total"] * rate))
-    new, speech = vt.cut_voice(pid, [2, 5], timeline, {2: [f"r{i}" for i in range(8)]}, tmp_path / "cut.wav")
+    new, speech = vt.cut_voice(pid, [2, 5], timeline, tmp_path / "cut.wav")
     first, second = new["beats"][2], new["beats"][5]
-    assert first["start"] == pytest.approx(vt.LEAD) and first["words"][0]["start"] == pytest.approx(vt.LEAD + 0.06, abs=0.01) and first["words"][0]["roman"] == "r0"
+    assert first["start"] == pytest.approx(vt.LEAD) and first["words"][0]["start"] == pytest.approx(vt.LEAD + 0.06, abs=0.01) and "roman" not in first["words"][0]
     assert second["start"] == pytest.approx(first["end"] + vt.GAP) and "roman" not in second["words"][0]
     assert speech == pytest.approx(second["end"]) and new["total"] == pytest.approx(speech + 0.5 + vt.END_CARD_SECONDS, abs=0.01)
     with wave.open(str(tmp_path / "cut.wav"), "rb") as handle:
@@ -128,9 +128,10 @@ def test_a_short_stops_for_the_approval_of_its_pictures_and_a_new_picture_asks_a
     rendered = []
     monkeypatch.setattr(vt, "stage_images", draw)
     monkeypatch.setattr(vt, "render", lambda *a, **k: rendered.append(1))
+    vt.write_short(pid, "s001", auto_approve=True)  # a saved bypass from an older version
     vt.run(pid, "s001")
     state = vt.read_short(pid, "s001")
-    assert state["status"] == "awaiting_approval" and state["gate"] == "images" and rendered == []
+    assert state["status"] == "awaiting_approval" and state["gate"] == "images" and not state["auto_approve"] and rendered == []
     vt.new_picture(pid, "s001", 4)
     assert vt.read_short(pid, "s001")["variants"] == {"4": 1} and not vt.image_file(pid, "s001", 4).is_file() and started[-1] == "s001"
     vt.run(pid, "s001")

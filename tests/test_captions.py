@@ -52,13 +52,14 @@ def test_a_beat_gemini_keeps_getting_wrong_falls_back_without_failing(monkeypatc
     assert len(calls) == 2 and calls[1] == [2]  # one retry for the bad beat, then the rules take over
 
 
-def test_the_editor_prints_the_written_spelling_and_falls_back_to_the_rules(tmp_path):
+def test_portrait_graphics_keep_the_title_without_narration_subtitles(tmp_path):
     editor = VideoEditor("ffmpeg", "ffprobe", tmp_path)
     words = [{"text": "अजीब", "start": 0.0, "end": 0.4, "roman": "ajeeb"}, {"text": "बात", "start": 0.4, "end": 0.8}]
     ass = tmp_path / "captions.ass"
-    editor.write_subtitles("Title Here", "", [Shot(number=1, image=tmp_path / "x.png", start=0.0, duration=1.0, words=words)], ass, 720, 1280)
+    editor.write_graphics("Title Here", "", [Shot(number=1, image=tmp_path / "x.png", start=0.0, duration=1.0, words=words)], ass, 720, 1280)
     text = ass.read_text(encoding="utf-8-sig")
-    assert "Ajeeb" in text and "baat" in text and "ajib" not in text
+    assert "Title Here" in text and text.count("Dialogue:") == 1
+    assert "Style: Caption" not in text and "ajeeb" not in text.lower() and "बात" not in text
 
 
 def _fake_openai(answers, calls):

@@ -10,13 +10,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 CHECK_FILE = "check.json"
 TILE = 6
 PROMPT = (
     "You check cartoon pictures for a friendly educational YouTube video. The picture below is a sheet of {count} tiles; each tile has a big white number in its top-left corner. "
     "The channel host BINK is a friendly young Indian cartoon storyteller with warm medium-brown skin, large dark-brown eyes, thick black eyebrows, a three-shape black hair quiff, an orange overshirt, cream spark-emblem T-shirt, navy trousers and cream sneakers. "
-    "For every tile decide if it is OK or BAD. Mark BAD only when it is clearly broken: extra, missing or melted fingers or limbs, two heads or merged bodies, garbled or unreadable fake letters and numbers, "
+    "For every tile decide if it is OK or BAD. Mark BAD only when it is clearly broken: extra, missing or melted fingers or limbs (more than two arms, hands, legs or feet on one person), "
+    "a hand, arm or leg growing out of the wrong place or floating, a head or face cut off by the edge or by an object, broken or mismatched eyes, two heads or merged bodies, garbled or unreadable fake letters and numbers, "
     "smeared or melted shapes, a duplicated or impossible object, several pictures or comic panels inside one tile (a collage or a character sheet), the same person drawn twice in one scene, BINK looking very different from the description, a blank or almost black picture, or anything not suitable for all ages. "
     "A simple flat cartoon style, simple faces and a plain background are fine and are OK. "
     'Reply with JSON only: {{"tiles": [{{"tile": 1, "ok": true, "problem": ""}}, ...]}} with one entry for every tile number; "problem" is a few plain English words when not ok.'
@@ -51,7 +53,6 @@ def forget(root: Path, name: str, accept: bool = False) -> None:
 def _tile_size(path: Path) -> tuple[int, int]:
     """640x360 tiles for 16:9 pictures, 360x640 for 9:16 ones (unreadable means 16:9)."""
     try:
-        from PIL import Image
         with Image.open(path) as image:
             width, height = image.size
     except Exception:
@@ -59,20 +60,38 @@ def _tile_size(path: Path) -> tuple[int, int]:
     return (360, 640) if height > width else (640, 360)
 
 
+def _sheet_font(fonts: Path, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    try:
+        return ImageFont.truetype(str(fonts / "arialbd.ttf"), size)
+    except OSError:
+        return ImageFont.load_default(size=size)
+
+
+def _sheet_tile(path: Path, size: tuple[int, int], label: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, *, reference: bool = False, colour: str = "white") -> Image.Image:
+    tile = Image.new("RGB", size, "gray" if reference else "black")
+    with Image.open(path) as source:
+        picture = ImageOps.contain(source.convert("RGBA"), size, Image.Resampling.LANCZOS)
+        tile.paste(picture, ((tile.width - picture.width) // 2, (tile.height - picture.height) // 2), picture)
+    draw = ImageDraw.Draw(tile, "RGBA")
+    margin, padding = (6, 5) if reference else (10, 8)
+    left, top, right, bottom = draw.textbbox((margin, margin), label, font=font)
+    draw.rectangle((left - padding, top - padding, right + padding, bottom + padding), fill=(0, 0, 0, 204))
+    draw.text((margin, margin), label, font=font, fill=colour)
+    return tile
+
+
 def contact_sheet(ffmpeg: str, fonts: Path, folder: Path, names: list[str], destination: Path) -> None:
-    font = (fonts / "arialbd.ttf").as_posix().replace(":", "\\:")
-    tile_w, tile_h = _tile_size(folder / names[0]) if names else (640, 360)  # a Short's tall pictures get tall tiles, so they are not shrunk
-    inputs, parts = [], []
-    for index, name in enumerate(names):
-        inputs += ["-i", str(folder / name)]
-        parts.append(f"[{index}:v]scale={tile_w}:{tile_h}:force_original_aspect_ratio=decrease,pad={tile_w}:{tile_h}:(ow-iw)/2:(oh-ih)/2,"
-                     f"drawtext=fontfile='{font}':text='{index + 1}':fontsize=54:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=8:x=10:y=10[t{index}]")
-    columns = 3
-    layout = "|".join(f"{(i % columns) * tile_w}_{(i // columns) * tile_h}" for i in range(len(names)))
-    graph = ";".join(parts) + ";" + "".join(f"[t{i}]" for i in range(len(names))) + f"xstack=inputs={len(names)}:layout={layout}:fill=black"
-    result = subprocess.run([ffmpeg, "-y", "-loglevel", "error", *inputs, "-filter_complex", graph, "-frames:v", "1", "-q:v", "3", str(destination)], capture_output=True, text=True, timeout=120, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(f"The contact sheet could not be made: {result.stderr[-160:]}")
+    """Make a numbered grid. The ffmpeg argument is kept for existing callers."""
+    if not names:
+        raise ValueError("A contact sheet needs at least one picture")
+    tile_w, tile_h = _tile_size(folder / names[0])
+    columns, rows = min(3, len(names)), (len(names) + 2) // 3
+    with Image.new("RGB", (columns * tile_w, rows * tile_h), "black") as sheet:
+        font = _sheet_font(fonts, 54)
+        for index, name in enumerate(names):
+            with _sheet_tile(folder / name, (tile_w, tile_h), str(index + 1), font) as tile:
+                sheet.paste(tile, ((index % columns) * tile_w, (index // columns) * tile_h))
+        sheet.save(destination, quality=92)
 
 
 def judge(key: str, model: str, sheet: Path, count: int, notes: str = "") -> dict[int, str]:
@@ -194,14 +213,26 @@ STRICT_PROMPT = (
     "- the same character, mascot or person drawn twice in one picture\n"
     "- several pictures inside one picture: comic panels, an inset, a picture-in-picture, a split screen or a collage\n"
     "- readable written words, letters or numbers\n"
-    "- badly broken body: an extra or missing arm, leg or head, a melted face\n"
+    "- badly broken body: an extra or missing arm, hand, leg, foot or head (count them for every person: more than two arms, hands, legs or feet is a mistake), a melted face\n"
+    "- a body part in an impossible place: a hand, arm, leg or foot growing out of the wrong place, out of another person or out of an object, or floating detached\n"
+    "- a cut body: a person's head or face cut off by the picture edge or by an object, or a body sliced in half where the rest should be visible\n"
+    "- broken eyes on a face that is big enough to see them: eyes of clearly different size or shape, eyes looking in different directions (cross-eyed), a missing eye or missing pupils, eyes at different heights\n"
     "- a completely different main thing than its reference or the description (for example a rocket or a space station instead of the dish-shaped spacecraft)\n"
     "- a room and outer space mixed into one impossible place, or the same planet drawn twice\n"
+    "- ONLY when the description is a scene of the past (the first humans, farmers, the Stone Age, the ancient world, an old event): something that clearly did not exist then, such as a modern tractor, a car, plastic, electric light, a modern house, jeans or a screen. Write it as 'wrong era: ...'\n"
+    "- ONLY when a STYLE is given above: a picture that clearly looks like another style than that one (for example a glossy 3D render or a photograph in a flat 2D video, or flat 2D in a 3D video). Write it as 'wrong style: ...'\n"
+    "- ONLY when LAYERED SCENE is given above (the picture was put together from separate layers): a pasted figure, meaning a person or object that sits on the place like a sticker, with a visible rectangular box, halo or hard cut edge around it, painted sky or ground inside that box, or a figure whose size, light or perspective clearly does not fit the place. Write it as 'pasted figure: ...'\n"
     "- ONLY when a REQUIRED FEELING is given above: a face that clearly shows the opposite feeling (for example smiling or laughing in a sad, scary, painful or serious moment). Write it as 'wrong feeling: ...'\n"
     "- ONLY when MUST STILL BE TRUE is given above: one of those things is clearly NOT shown (for example the person should still be trapped under the rock but stands free, or the rock is gone). Write it as 'continuity: ...'\n"
     "Everything else is fine and must NOT be listed: other pose or expression details, colours, light, small shape details, camera angle, art style, small extra details. When in doubt the picture is ok.\n"
     'Reply with JSON only: {{"A": {{"ok": true, "problems": []}}, "B": {{"ok": true, "problems": []}}}} (leave out "B" when there is no picture B). '
     "Every problem is a few plain English words."
+)
+
+
+LAYERED_NOTE = (
+    "LAYERED SCENE: this picture was made from separate layers (a background, figures cut out and placed on it, and grass or branches in front). "
+    "Check the cut-outs: a figure must not sit in a visible rectangle or halo of another sky or ground.\n"
 )
 
 
@@ -225,7 +256,6 @@ class CheckUnavailable(RuntimeError):
 
 def _probe_size(path: Path) -> tuple[int, int]:
     try:
-        from PIL import Image
         with Image.open(path) as image:
             return image.size
     except Exception:
@@ -234,33 +264,24 @@ def _probe_size(path: Path) -> tuple[int, int]:
 
 def beat_sheet(ffmpeg: str, fonts: Path, pictures: list[Path], references: list[Reference], destination: Path) -> None:
     """The beat's pictures side by side and big (A, B), with the reference sheets in a labelled strip below them."""
-    font = (fonts / "arialbd.ttf").as_posix().replace(":", "\\:")
+    if not 1 <= len(pictures) <= 2:
+        raise ValueError("A beat sheet needs one or two pictures")
     width, height = _probe_size(pictures[0])
     tile_w, tile_h = (432, 768) if height > width else (768, 432)
-    inputs, parts, labels = [], [], []
-    for index, (picture, label) in enumerate(zip(pictures, "AB")):
-        inputs += ["-i", str(picture)]
-        parts.append(f"[{index}:v]scale={tile_w}:{tile_h}:force_original_aspect_ratio=decrease,pad={tile_w}:{tile_h}:(ow-iw)/2:(oh-ih)/2,"
-                     f"drawtext=fontfile='{font}':text='{label}':fontsize=44:fontcolor=yellow:box=1:boxcolor=black@0.8:boxborderw=8:x=10:y=10[p{index}]")
-        labels.append(f"[p{index}]")
-    top_w = tile_w * len(pictures)
-    graph = ";".join(parts) + ";" + "".join(labels) + (f"hstack=inputs={len(labels)}[top]" if len(labels) > 1 else "null[top]")
-    if references:
-        ref_h, ref_w, offset = 260, top_w // len(references), len(pictures)
-        ref_parts, ref_labels = [], []
-        for index, reference in enumerate(references):
-            inputs += ["-i", str(reference.path)]
-            text = re.sub(r"[^A-Za-z0-9 ]", "", f"REFERENCE {reference.label}")[:40]
-            ref_parts.append(f"[{offset + index}:v]scale={ref_w}:{ref_h}:force_original_aspect_ratio=decrease,pad={ref_w}:{ref_h}:(ow-iw)/2:(oh-ih)/2:color=gray,"
-                             f"drawtext=fontfile='{font}':text='{text}':fontsize=22:fontcolor=white:box=1:boxcolor=black@0.8:boxborderw=5:x=6:y=6[r{index}]")
-            ref_labels.append(f"[r{index}]")
-        graph += ";" + ";".join(ref_parts) + ";" + "".join(ref_labels) + (f"hstack=inputs={len(ref_labels)}" if len(ref_labels) > 1 else "null")
-        graph += f",pad={top_w}:{ref_h}:0:0:color=gray[refs];[top][refs]vstack"
-    else:
-        graph += ";[top]null"
-    result = subprocess.run([ffmpeg, "-y", "-loglevel", "error", *inputs, "-filter_complex", graph, "-frames:v", "1", "-q:v", "3", str(destination)], capture_output=True, text=True, timeout=120, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(f"The check picture could not be made: {result.stderr[-200:]}")
+    top_w, ref_h = tile_w * len(pictures), 260 if references else 0
+    with Image.new("RGB", (top_w, tile_h + ref_h), "gray") as sheet:
+        font = _sheet_font(fonts, 44)
+        for index, (picture, label) in enumerate(zip(pictures, "AB")):
+            with _sheet_tile(picture, (tile_w, tile_h), label, font, colour="yellow") as tile:
+                sheet.paste(tile, (index * tile_w, 0))
+        if references:
+            font = _sheet_font(fonts, 22)
+            ref_w = top_w // len(references)
+            for index, item in enumerate(references):
+                label = re.sub(r"[^A-Za-z0-9 ]", "", f"REFERENCE {item.label}")[:40]
+                with _sheet_tile(item.path, (ref_w, ref_h), label, font, reference=True) as tile:
+                    sheet.paste(tile, (index * ref_w, tile_h))
+        sheet.save(destination, quality=92)
 
 
 def _parse_strict(text: str, count: int) -> dict[str, list[str]]:
@@ -397,10 +418,89 @@ def ask_vision(image: Path, prompt: str, key: str, models: str, groq_key: str = 
     raise CheckUnavailable("Neither Gemini nor Groq could look at the picture right now")
 
 
+def _longest_run(mask) -> int:
+    best = cur = gap = 0
+    for value in mask:
+        if value:
+            cur += 1 + gap
+            gap = 0
+            best = max(best, cur)
+        elif cur and gap < 4:
+            gap += 1
+        else:
+            cur = gap = 0
+    return best
+
+
+def is_collage(path: Path) -> bool:
+    """A sure (no AI) check for a picture made of several pictures: a straight, sharp seam that runs across at least half of the frame (comic panels, insets, split screens)."""
+    try:
+        import numpy as np
+        with Image.open(path) as image:
+            grey = np.asarray(image.convert("L").resize((640, 360)), dtype=np.float32)
+    except Exception:
+        return False
+    for plane in (grey, grey.T):  # vertical seams, then horizontal ones
+        change = np.abs(plane[:, 3:] - plane[:, :-3])
+        rows, columns = change.shape
+        for x in range(int(columns * 0.08), int(columns * 0.92)):
+            if _longest_run(change[:, x] > 30) >= 0.5 * rows:
+                return True
+    return False
+
+
+def has_black_bars(path: Path) -> bool:
+    """A sure (no AI) check for black bars (letterbox) at the top and bottom, or left and right, of a picture."""
+    try:
+        import numpy as np
+        with Image.open(path) as image:
+            grey = np.asarray(image.convert("L").resize((320, 180)), dtype=np.float32)
+    except Exception:
+        return False
+    for plane in (grey, grey.T):
+        rows = plane.shape[0]
+        band = max(3, int(rows * 0.06))
+        if plane[:band].max() < 14 and plane[-band:].max() < 14 and plane[rows // 3: 2 * rows // 3].mean() > 25:
+            return True
+    return False
+
+
+COLLAGE_QUESTION = (
+    "This image is either ONE single illustration of one place, or a COLLAGE where several separate pictures, framed rectangles or inset images are placed inside it (even without drawn borders). "
+    'Reply JSON only: {"collage": true or false, "evidence": "short"}'
+)
+COLLAGE_ASKER = None  # set by the explainer: a function (picture path) -> True / False / None (could not ask). Gemini answers this question well, the small Groq model does not.
+
+
+def ask_collage(path: Path, key: str, models: str, groq_key: str = "", groq_model: str = "") -> bool | None:
+    """True when the picture is made of several pictures (insets, framed panels, triptych). Looked at in a reduced copy; None when nobody could answer."""
+    import tempfile
+    small = Path(tempfile.gettempdir()) / f"_collage_{path.stem}_{abs(hash(str(path))) % 10**8}.jpg"
+    try:
+        with Image.open(path) as image:
+            image = image.convert("RGB")
+            image.thumbnail((896, 896))
+            image.save(small, "JPEG", quality=85)
+        answer = ask_vision(small, COLLAGE_QUESTION, key, models, groq_key, groq_model)
+        return bool(answer.get("collage")) if "collage" in answer else None
+    except Exception:
+        return None
+    finally:
+        small.unlink(missing_ok=True)
+
+
 def judge_beat(item: BeatItem, root: Path, ffmpeg: str, fonts: Path, key: str, model: str, groq_key: str, groq_model: str) -> dict[str, str]:
     """name -> '' (fine) or its problems. Both checkers look when both are there (two opinions): a picture is fine only when neither finds a problem."""
     sheet = root / "images" / f"_check_{item.names[0][:-4]}.jpg"  # one file per beat: several beats are checked at the same time
     pictures = [root / "images" / name for name in item.names]
+    sure = {name: "collage: several pictures in one picture" for name, picture in zip(item.names, pictures) if is_collage(picture)}
+    sure.update({name: "black bars at the picture edges (letterbox)" for name, picture in zip(item.names, pictures) if name not in sure and has_black_bars(picture)})
+    if COLLAGE_ASKER:
+        for name, picture in zip(item.names, pictures):
+            if name not in sure and COLLAGE_ASKER(picture):
+                sure[name] = "collage: several pictures in one picture"
+    if len(sure) == len(item.names):
+        return sure  # no need to ask an AI about pictures that are clearly broken
     beat_sheet(ffmpeg, fonts, pictures, item.references, sheet)
     prompt = STRICT_PROMPT.format(expected=item.expected[:400], extra=item.extra)
     verdicts: list[dict[str, list[str]]] = []
@@ -417,16 +517,21 @@ def judge_beat(item: BeatItem, root: Path, ffmpeg: str, fonts: Path, key: str, m
         sheet.unlink(missing_ok=True)
     if not verdicts:
         raise CheckUnavailable("Neither Gemini nor Groq could check the pictures right now")
-    return {name: "; ".join(dict.fromkeys(problem for verdict in verdicts for problem in verdict.get(label, []) if is_clear(problem)))[:240] for name, label in zip(item.names, "AB")}
+    found = {name: "; ".join(dict.fromkeys(problem for verdict in verdicts for problem in verdict.get(label, []) if is_clear(problem)))[:240] for name, label in zip(item.names, "AB")}
+    return {name: sure.get(name) or problem for name, problem in found.items()}
 
 
 CLEAR = re.compile(
-    r"twice|\btwo (bink|mascot|character|copies|planets|people)|double|duplicat|copy of|second (bink|mascot|character)|extra (arm|leg|head|hand|finger|limb|figure|bink|mascot|character|person)"
-    r"|missing (an? )?(arm|leg|head)|melted|smeared|panel|inset|collage|split screen|split-screen|picture.in.picture|character.sheet"
+    r"twice|\btwo (bink|mascot|character|copies|planets|people)|double|duplicat|copy of|second (bink|mascot|character)|extra (arm|leg|head|hand|finger|limb|figure|bink|mascot|character|person|foot|feet)"
+    r"|(three|3|four|4) (arms|hands|legs|feet)|too many (arms|hands|legs|feet|limbs|fingers)"
+    r"|missing (an? )?(arm|leg|head|hand|foot|eye|pupil)|melted|smeared|panel|inset|collage|split screen|split-screen|picture.in.picture|character.sheet"
+    r"|floating (arm|hand|leg|foot|limb|head)|detached|(arm|hand|leg|foot|limb)s? (growing|coming|sticking) out|wrong place|out of (the|his|her|their|another) (body|back|chest|head|object)"
+    r"|(head|face|forehead|chin|top of (the|his|her) head) (is |are )?(partly )?(cut|cropped|sliced|chopped)|cut in half|sliced in half|(head|face)less|without (a|its|his|her) head"
+    r"|cross[- ]?eyed|(different|uneven|mismatched|misaligned|asymmetric\w*|deformed|distorted|malformed|broken|odd|strange) (size )?(eyes|pupils)|eyes? (of|with|are|look|looking) ?(at )?(different|uneven|mismatched|misaligned|in different)|no pupils|one eye"
     r"|readable|written|words|letters|numbers|text|label"
     r"|room and (outer )?space|room .*space .*(mixed|impossible)|impossible place|same planet"
     r"|(not|doesn't|does not) match (the|its)? ?reference|wrong (spacecraft|shape)|incorrect (spacecraft|shape)|(spacecraft|voyager).{0,20}(shape|incorrect|wrong)|rocket|space station"
-    r"|wrong feeling|continuity:",
+    r"|pasted figure|wrong feeling|continuity:",
     re.IGNORECASE,
 )
 

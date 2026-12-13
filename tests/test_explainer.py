@@ -55,22 +55,23 @@ def test_picture_prompt_sends_the_character_only_when_the_beat_has_him():
     assert "reference image" not in without and "No characters" in without
 
 
-def test_long_beats_get_extra_cuts_that_stay_contiguous():
+def test_long_still_beats_stay_one_continuous_animated_shot():
     script = script_with([2])
     timeline = {"total": 20.0, "beats": {1: {"start": 0.0, "end": 5.0}, 2: {"start": 5.0, "end": 20.0}}}
     shots = explainer.make_shots(flat_beats(script), timeline, Path("images"))
-    assert [s.beat for s in shots] == [1, 2, 2, 2, 2]  # 5 s: one shot, 15 s: four of 3.75 s
+    assert [s.beat for s in shots] == [1, 2]
     assert shots[0].start == 0.0 and shots[-1].start + shots[-1].duration == pytest.approx(20.0)
     assert all(abs(a.start + a.duration - b.start) < 1e-6 for a, b in zip(shots, shots[1:]))
-    assert [s.punch_in for s in shots] == [False, False, True, True, True]
-    assert [s.zoom for s in shots[1:]] == [1.0, 1.45, 1.3, 1.6]  # the first shot of a beat is the whole picture, the next ones look closer
+    assert [s.punch_in for s in shots] == [False, False]
+    assert [s.zoom for s in shots] == [1.0, 1.0]
 
 
-def test_a_normal_beat_is_cut_into_two_shots_of_about_three_seconds():
+def test_a_normal_still_beat_is_not_repeated_as_a_close_crop():
     script = script_with([1])
     timeline = {"total": 6.5, "beats": {1: {"start": 0.0, "end": 6.5}}}
     shots = explainer.make_shots(flat_beats(script), timeline, Path("images"))
-    assert len(shots) == 2 and all(3.0 <= s.duration <= 3.5 for s in shots) and shots[1].zoom > 1 and not shots[1].new_picture
+    assert len(shots) == 1 and shots[0].duration == pytest.approx(6.5)
+    assert shots[0].zoom == 1.0 and shots[0].new_picture and not shots[0].punch_in
 
 
 def test_chapters_start_at_zero_and_follow_the_sections():
@@ -366,11 +367,26 @@ def _stubbed_project(workdir, monkeypatch, auto_approve=False):
     seen = []
     script = script_with([2, 2])
     monkeypatch.setattr(explainer, "stage_script", lambda pid: explainer.write_script_file(pid, script) or script)
+    monkeypatch.setattr(explainer, "stage_cast", lambda pid, sc: sc)
+    monkeypatch.setattr(explainer, "stage_continuity", lambda pid, sc: sc)
+    monkeypatch.setattr(explainer, "stage_cast_sheets", lambda pid, sc: seen.append("character sheets"))
     monkeypatch.setattr(explainer, "stage_preproduction", lambda pid, sc: {"score": 90, "passed": True})
     monkeypatch.setattr(explainer, "stage_images", lambda pid, sc: seen.append("images"))
+    monkeypatch.setattr(explainer, "stage_check", lambda pid, sc: None)
     monkeypatch.setattr(explainer, "stage_voice", lambda pid, sc: seen.append("voice") or {"total": 1})
-    monkeypatch.setattr(explainer, "stage_render", lambda pid, sc, tl: seen.append("render") or (Path("x.mp4"), 60.0))
-    monkeypatch.setattr(explainer, "stage_package", lambda pid, sc, tl, only=None, text_only=False, reuse_text=False: seen.append("package-text" if text_only else "package"))
+
+    def render(pid, script, timeline):
+        seen.append("render")
+        final = explainer.project_dir(pid) / "final.mp4"
+        final.touch()
+        return final, 60.0
+
+    def package(pid, script, timeline, *, reuse_text=False):
+        seen.append("package" if reuse_text else "package-text")
+        explainer.metadata_path(explainer.project_dir(pid)).write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(explainer, "stage_render", render)
+    monkeypatch.setattr(explainer, "stage_package", package)
     monkeypatch.setattr(explainer.production_quality, "final_qc", lambda *args: {"passed": True, "checks": []})
     return project_id, seen
 
@@ -383,11 +399,11 @@ def test_the_project_stops_for_an_approval_after_the_script_the_pictures_and_the
     assert explainer.grant(project_id) == "script"
     explainer.run(project_id)
     state = explainer.read_state(project_id)
-    assert (state["status"], state["gate"], seen) == ("awaiting_approval", "images", ["images"])
+    assert (state["status"], state["gate"], seen) == ("awaiting_approval", "images", ["character sheets", "images"])
     assert explainer.grant(project_id) == "images"
     explainer.run(project_id)
     state = explainer.read_state(project_id)
-    assert (state["status"], state["gate"], seen) == ("awaiting_approval", "voice", ["images", "images", "voice"])
+    assert (state["status"], state["gate"], seen[-3:]) == ("awaiting_approval", "voice", ["character sheets", "images", "voice"])
     assert explainer.grant(project_id) == "voice"
     explainer.run(project_id)
     state = explainer.read_state(project_id)
@@ -398,17 +414,18 @@ def test_the_project_stops_for_an_approval_after_the_script_the_pictures_and_the
     assert state["status"] == "completed" and state["gate"] is None and seen[-1] == "package"
 
 
-def test_a_project_started_without_approvals_never_stops(workdir, monkeypatch):
+def test_an_old_auto_approve_flag_cannot_skip_script_review(workdir, monkeypatch):
     project_id, seen = _stubbed_project(workdir, monkeypatch, auto_approve=True)
     explainer.run(project_id)
-    assert explainer.read_state(project_id)["status"] == "completed" and seen == ["images", "voice", "render", "package-text", "package"]
+    state = explainer.read_state(project_id)
+    assert (state["status"], state["gate"], state["auto_approve"], seen) == ("awaiting_approval", "script", False, [])
 
 
 def test_an_older_project_that_already_approved_its_script_goes_on_to_the_pictures(workdir, monkeypatch):
     project_id, seen = _stubbed_project(workdir, monkeypatch)
     explainer.write_state(project_id, approved=True)
     explainer.run(project_id)
-    assert explainer.read_state(project_id)["gate"] == "images" and seen == ["images"]
+    assert explainer.read_state(project_id)["gate"] == "images" and seen == ["character sheets", "images"]
 
 
 def test_a_new_picture_is_asked_for_with_a_different_look_and_your_own_picture_replaces_it(workdir):
@@ -501,18 +518,19 @@ def test_the_publishing_kit_is_cleaned_and_always_has_three_safe_thumbnails(monk
     from app.services import explainer_package as pkg
 
     answer = {
-        "titles": [f"Title {i}" + "x" * 120 for i in range(7)], "title_notes": ["why"] * 7, "description": "Hook line. More.", "hashtags": ["Kiss", "#Science fact", ""],
+        "titles": ["An overlong title " + "x" * 120, "Why Do Humans Kiss?"], "title_notes": ["too long", "question"], "description": "Hook line. More.", "hashtags": ["Kiss", "#Science fact", ""],
         "tags": ["kiss kyon karte hain"] + ["tag" + "y" * 40] * 30, "pinned_comment": "q?", "thumbnail_text": "",
-        "thumbnails": [{"text": "one two three four five six", "scene": "a topless person"}, {"text": "किस का सीक्रेट?", "scene": "Bink amazed at a heart"}],
+        "thumbnails": [{"text": "Where did the first kiss begin?", "scene": "a topless person"}, {"text": "किस का सीक्रेट?", "scene": "Bink amazed at a heart"}],
         "upload_time": "Sunday 7 PM IST", "category": "Education", "shorts_ideas": ["a"], "strategy": "s",
     }
     import json as _json
 
     monkeypatch.setattr(pkg, "ask_json", lambda *args, **kwargs: _json.dumps(answer))
     meta = pkg.build_metadata(script_with([3]), "RESEARCH", "hi", "Bink", "0:00 Section 1")
-    assert len(meta.titles) == 5 and all(len(title) <= 95 for title in meta.titles)
+    assert meta.titles == ["Why Do Humans Kiss?"] and meta.title_notes == ["question"]
     assert meta.hashtags == ["#Kiss", "#Sciencefact"] and meta.tags[0] == "kiss kyon karte hain" and sum(len(tag) + 1 for tag in meta.tags) <= 480
-    assert len(meta.thumbnails) == 3 and len(meta.thumbnails[0].text.split()) == 3 and not pkg.BANNED.search(" ".join(item.scene for item in meta.thumbnails))
+    assert len(meta.thumbnails) == 3 and meta.thumbnails[0].text == "Where did the first kiss begin?"
+    assert not pkg.BANNED.search(" ".join(item.scene for item in meta.thumbnails))
     assert meta.description.endswith("0:00 Section 1") and meta.thumbnail_text == meta.thumbnails[0].text
     assert "STRATEGY" in pkg.render_text(meta) and "kiss kyon karte hain" in pkg.render_text(meta)
 
@@ -654,7 +672,7 @@ def test_the_voice_settings_the_user_approved_are_the_default_and_keep_finished_
     assert len(blocks) > 1 and all(block.delivery == explainer.EXPLAINER_DELIVERY for block in blocks)
 
 
-def test_second_pictures_double_the_pictures_and_alternate_in_the_cuts(tmp_path):
+def test_second_pictures_are_each_used_once_without_repeating_the_wide(tmp_path):
     script = {**script_with([1, 1]), "second_pictures": True}
     beats = flat_beats(script)
     assert [slot for slot, _ in explainer.picture_slots(script, beats)] == [1, 1001, 2, 1002]
@@ -664,8 +682,8 @@ def test_second_pictures_double_the_pictures_and_alternate_in_the_cuts(tmp_path)
     timeline = {"total": 13.0, "beats": {1: {"start": 0.0, "end": 6.5}, 2: {"start": 6.5, "end": 13.0}}}
     shots = explainer.make_shots(beats, timeline, tmp_path)
     assert [s.image.name for s in shots[:2]] == [explainer.image_name(1), explainer.image_name(1001)] and all(s.zoom == 1.0 for s in shots[:2])
-    assert shots[2].image.name == explainer.image_name(2) and shots[2].new_picture  # beat 2 has no close picture: it falls back to a closer crop of its wide one
-    assert shots[3].zoom > 1 and shots[3].image.name == explainer.image_name(2)
+    assert shots[2].image.name == explainer.image_name(2) and shots[2].new_picture
+    assert len(shots) == 3 and shots[2].zoom == 1.0 and not shots[2].punch_in
 
 
 def test_dramatic_pauses_come_about_every_100_seconds_before_a_twist():
@@ -685,15 +703,15 @@ def test_music_swell_envelope_is_soft_and_only_inside_the_pause():
     assert text.startswith(",volume=eval=frame") and text.count("min(1,") == 4 and "1+1.0*(max(" in text
 
 
-def test_long_video_captions_are_wide_low_and_have_no_title_card(tmp_path):
+def test_long_video_graphics_keep_fact_callouts_without_narration_subtitles(tmp_path):
     from app.services.video_editor import Shot, VideoEditor
     words = [{"text": f"w{i}", "start": i * 0.4, "end": i * 0.4 + 0.3, "roman": f"w{i}"} for i in range(8)]
     editor = VideoEditor("ffmpeg", "ffprobe", tmp_path)
     destination = tmp_path / "c.ass"
-    editor.write_subtitles("", "", [Shot(number=1, image=tmp_path / "a.jpg", start=0.0, duration=4.0, words=words)], destination, 1920, 1080)
+    editor.write_graphics("", "", [Shot(number=1, image=tmp_path / "a.jpg", start=0.0, duration=4.0, words=words, callout="Key fact")], destination, 1920, 1080)
     text = destination.read_text(encoding="utf-8-sig")
-    assert "Style: Caption,Arial,60" in text and ",Title,," not in text.split("[Events]")[1]
-    assert "W0" in text and text.count("Dialogue:") == 8  # one line per spoken word; four words are shown together at a time
+    assert "Style: Caption" not in text and ",Title,," not in text.split("[Events]")[1]
+    assert "Key fact" in text and "w0" not in text and text.count("Dialogue:") == 1
 
 
 def test_stock_beats_are_limited_to_a_quarter_never_adjacent_and_never_in_the_hook():
@@ -730,7 +748,9 @@ def test_a_beat_without_a_clip_becomes_a_picture_beat(tmp_path, monkeypatch):
     monkeypatch.setattr(explainer, "read_state", lambda project_id: {})
     monkeypatch.setattr(explainer, "write_script_file", lambda project_id, data: None)
     monkeypatch.setattr(explainer.stock_video, "fetch", lambda *a, **k: None)
-    monkeypatch.setattr(explainer, "get_config", lambda: type("C", (), {"pixabay_api_key": "k", "explainer_stock_video": True, "ffmpeg_executable": "ffmpeg"})())
+    from app.config import AppConfig
+    monkeypatch.setattr(explainer, "get_config", lambda: AppConfig(_env_file=None, pixabay_api_key="k", ffmpeg_executable="ffmpeg"))
+    monkeypatch.setattr(explainer, "alternative_queries", lambda *_: [])
     result = explainer.stage_stock("p", script)
     beat = flat_beats(result)[1]
     assert beat["media"] == "image" and beat["stock_query"] == ""
@@ -742,9 +762,11 @@ def test_a_user_can_give_any_beat_a_real_clip_or_their_own_video(tmp_path, monke
     monkeypatch.setattr(explainer, "project_dir", lambda project_id: tmp_path)
     monkeypatch.setattr(explainer, "read_script", lambda project_id: script)
     monkeypatch.setattr(explainer, "write_script_file", lambda project_id, data: saved.update(script=data))
-    monkeypatch.setattr(explainer, "get_config", lambda: type("C", (), {"pixabay_api_key": "k", "ffmpeg_executable": "ffmpeg"})())
+    from app.config import AppConfig
+    monkeypatch.setattr(explainer, "get_config", lambda: AppConfig(_env_file=None, coverr_api_key="k", ffmpeg_executable="ffmpeg"))
 
-    def fake_fetch(key, query, destination, seconds, ffmpeg="", skip=0):
+    def fake_fetch(key, query, destination, seconds, ffmpeg="", skip=0, *, coverr_key=""):
+        assert key == "" and coverr_key == "k"
         destination.write_bytes(b"clip")
         destination.with_suffix(".json").write_text('{"user": "someone", "page": "p", "file": "x"}', encoding="utf-8")
         return {"user": "someone"}
@@ -824,7 +846,7 @@ def test_a_label_is_drawn_on_the_last_shot_of_a_show_beat(tmp_path):
     from app.services.video_editor import Shot, VideoEditor
     editor = VideoEditor("ffmpeg", "ffprobe", tmp_path)
     dest = tmp_path / "c.ass"
-    editor.write_subtitles("", "", [Shot(number=1, image=tmp_path / "a.jpg", start=0.0, duration=4.0, callout="4 chambers of the heart")], dest, 1920, 1080)
+    editor.write_graphics("", "", [Shot(number=1, image=tmp_path / "a.jpg", start=0.0, duration=4.0, callout="4 chambers of the heart")], dest, 1920, 1080)
     text = dest.read_text(encoding="utf-8-sig")
     assert "Style: Callout," in text and ",Callout,,0,0,0,,4 chambers of the heart" in text
 

@@ -27,11 +27,41 @@ class AppConfig(BaseSettings):
     api_account_name_3: str = "Account 3"
     api_account_name_4: str = "Account 4"
     api_account_name_5: str = "Account 5"
+    api_account_name_6: str = "Account 6"
+    api_account_name_7: str = "Account 7"
+    api_account_name_8: str = "Account 8"
+    api_account_name_9: str = "Account 9"
+    api_account_name_10: str = "Account 10"
+    api_account_name_11: str = "Account 11"
+    api_account_name_12: str = "Account 12"
+    api_account_name_13: str = "Account 13"
+    api_account_name_14: str = "Account 14"
+    api_account_name_15: str = "Account 15"
+    api_account_name_16: str = "Account 16"
+    api_account_name_17: str = "Account 17"
+    api_account_name_18: str = "Account 18"
+    api_account_name_19: str = "Account 19"
+    api_account_name_20: str = "Account 20"
     gemini_api_key: str = ""
-    gemini_api_key_2: str = ""  # accounts 2-5: the next one is used when a key's quota is used up
+    gemini_api_key_2: str = ""  # accounts 2-20: the next one is used when a key's quota is used up
     gemini_api_key_3: str = ""
     gemini_api_key_4: str = ""
     gemini_api_key_5: str = ""
+    gemini_api_key_6: str = ""
+    gemini_api_key_7: str = ""
+    gemini_api_key_8: str = ""
+    gemini_api_key_9: str = ""
+    gemini_api_key_10: str = ""
+    gemini_api_key_11: str = ""
+    gemini_api_key_12: str = ""
+    gemini_api_key_13: str = ""
+    gemini_api_key_14: str = ""
+    gemini_api_key_15: str = ""
+    gemini_api_key_16: str = ""
+    gemini_api_key_17: str = ""
+    gemini_api_key_18: str = ""
+    gemini_api_key_19: str = ""
+    gemini_api_key_20: str = ""
     gemini_text_model: str = "gemini-3.8-flash"
     gemini_tts_model: str = "gemini-3.8-flash-tts"
     gemini_tts_fallback_models: str = "gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts,gemini-3.8-flash-lite-tts"
@@ -42,6 +72,21 @@ class AppConfig(BaseSettings):
     groq_api_key_3: str = ""
     groq_api_key_4: str = ""
     groq_api_key_5: str = ""
+    groq_api_key_6: str = ""
+    groq_api_key_7: str = ""
+    groq_api_key_8: str = ""
+    groq_api_key_9: str = ""
+    groq_api_key_10: str = ""
+    groq_api_key_11: str = ""
+    groq_api_key_12: str = ""
+    groq_api_key_13: str = ""
+    groq_api_key_14: str = ""
+    groq_api_key_15: str = ""
+    groq_api_key_16: str = ""
+    groq_api_key_17: str = ""
+    groq_api_key_18: str = ""
+    groq_api_key_19: str = ""
+    groq_api_key_20: str = ""
     groq_model: str = "openai/gpt-oss-120b"
     openai_image_model: str = "gpt-image-2.5-flare"
     openai_image_quality: str = "medium"
@@ -82,6 +127,36 @@ class AppConfig(BaseSettings):
     cloudflare_api_token_4: str = ""
     cloudflare_account_id_5: str = ""
     cloudflare_api_token_5: str = ""
+    cloudflare_account_id_6: str = ""
+    cloudflare_api_token_6: str = ""
+    cloudflare_account_id_7: str = ""
+    cloudflare_api_token_7: str = ""
+    cloudflare_account_id_8: str = ""
+    cloudflare_api_token_8: str = ""
+    cloudflare_account_id_9: str = ""
+    cloudflare_api_token_9: str = ""
+    cloudflare_account_id_10: str = ""
+    cloudflare_api_token_10: str = ""
+    cloudflare_account_id_11: str = ""
+    cloudflare_api_token_11: str = ""
+    cloudflare_account_id_12: str = ""
+    cloudflare_api_token_12: str = ""
+    cloudflare_account_id_13: str = ""
+    cloudflare_api_token_13: str = ""
+    cloudflare_account_id_14: str = ""
+    cloudflare_api_token_14: str = ""
+    cloudflare_account_id_15: str = ""
+    cloudflare_api_token_15: str = ""
+    cloudflare_account_id_16: str = ""
+    cloudflare_api_token_16: str = ""
+    cloudflare_account_id_17: str = ""
+    cloudflare_api_token_17: str = ""
+    cloudflare_account_id_18: str = ""
+    cloudflare_api_token_18: str = ""
+    cloudflare_account_id_19: str = ""
+    cloudflare_api_token_19: str = ""
+    cloudflare_account_id_20: str = ""
+    cloudflare_api_token_20: str = ""
     cloudflare_image_model: str = "@cf/black-forest-labs/flux-2-klein-4b"
     short_second_pictures: bool = False  # True: every Short scene gets a wide and a close picture and the cuts flip between them; False: one picture per scene
     short_language: str = "Hindi"  # the language of the Short videos and their story ideas: "Hindi" (Hinglish in Devanagari) or "English"
@@ -89,7 +164,12 @@ class AppConfig(BaseSettings):
     short_image_height: int = 1344
     explainer_output_dir: Path = LOCAL_OUTPUT_ROOT / "long_videos"
     explainer_language: str = "hi"  # "hi" (Hindi, Devanagari) or "en"
+    explainer_import_min_minutes: float = 5.5  # a pasted long script shorter than this is refused with a clear message (0 = no limit); a 6 minute video needs about 55 lines
     explainer_minutes: int = 6
+    explainer_parallax: bool = True  # True: a still picture is seen by a gliding camera with depth (parallax). Free, runs on this computer; a project can switch it on or off itself (EXPLAINER_PARALLAX=false turns it off everywhere)
+    explainer_parallax_mode: str = "auto"  # product mode: normal camera everywhere, with depth added only where analysis says it helps
+    explainer_parallax_share: float = 0.25  # auto mode: approximate maximum automatic share, rounded up; explicit directions can exceed it
+    explainer_parallax_strength: float = 1.0  # how strongly the parallax camera moves (0.5 = half, 1.5 = one and a half times); the layers always move as whole pieces
     explainer_resolution: str = "2560x1440"  # 16:9 2K: YouTube shows the 1440p option and streams it with much more bitrate than 1080p; "1920x1080" renders faster
     explainer_niche: str = "human history, psychology and science mysteries explained simply, with surprising facts"
     explainer_voice_engine: str = "gemini"  # "gemini": wait for the daily quota (keeps one voice); "mixed": edge-tts speaks when Gemini is out; "edge": always edge-tts
@@ -97,6 +177,12 @@ class AppConfig(BaseSettings):
     explainer_speaking_rate: float = 0.0  # 0 = keep each take exactly as the voice model spoke it (most natural). Above 0: words a second while speaking, each take nudged towards it by at most 15%
     explainer_tts_fallback: bool = False  # False: only the best voice model is used and the video waits for its daily quota; True: weaker fallback models may fill in
     explainer_tts_model: str = ""  # the voice model for long videos; empty = GEMINI_TTS_MODEL
+    explainer_collage_check: bool = True  # every picture is also asked of Gemini: 'one scene, or several pictures in one?' (one extra free Gemini call per picture; the Groq checker misses framed insets)
+    explainer_layered_scenes: bool = True  # Bink channel: every scene is made in 3 separate layers (background, figure, near grass/branch) and the camera moves them by depth (services/layer_studio.py, docs/LAYERS.md); the Bink AI channel is not affected
+    bink_theme: str = "anime_cel"  # the picture look of the Bink channel unless a video gets its own (see services/visual_themes.py for the ids)
+    binkai_theme: str = "clay"  # the picture look of the Bink AI channel
+    explainer_require_theme: bool = True  # the script cannot be approved before the owner has chosen one of the 10 picture looks (False: the old default style is used)
+    explainer_single_voice: bool = True  # True: ONE signature narrator reads the whole video, characters' quoted lines too (the feeling comes from the delivery note); False: every character gets a voice of their own
     explainer_voice_pace: float = 1.0  # tempo of the voice (the animation studio's stories use 1.05-1.1)
     explainer_voice_moods: bool = False  # True: every beat is performed in its own mood (more expressive, but many more voice calls and a different take for every mood). False: one calm direction for every take
     explainer_voice_chars: int = 320  # characters per voice take: short takes sound more natural and keep the same voice
@@ -132,24 +218,39 @@ class AppConfig(BaseSettings):
     explainer_character_sheet: Path = DEFAULT_ASSETS_ROOT / "characters" / "bink" / "sheets" / "master_model.png"  # model sheet used for inspection; scenes always receive one pose reference
     explainer_character_clean: Path = DEFAULT_ASSETS_ROOT / "characters" / "bink" / "reference" / "host.png"  # the single canonical identity reference
     explainer_character_poses: Path = DEFAULT_ASSETS_ROOT / "characters" / "bink" / "poses"  # manifest-driven full-body pose references
-    explainer_check_retries: int = 1  # a picture the check finds a clear mistake in is made again at most this many times, then it is flagged for you
-    explainer_picture_check: bool = False  # off: you look at the pictures yourself and press Fix this picture on a wrong one (true: an AI checker looks at every picture first, which takes long on the free tier)
+    explainer_check_retries: int = 4  # a picture the check finds a clear mistake in is made again until it is right, at most this many new tries (5 pictures and 5 checks in all); the 5th one that is still wrong keeps the checker's red remark under it. Every new try costs Cloudflare's free daily limit
+    explainer_check_use_gemini: bool = False  # False: pictures are checked by Groq only (Gemini's free quota is kept for the script and the voice); True: Gemini models check first, Groq is the backup
+    explainer_picture_check: bool = True  # on: a free AI checker looks at every picture beat by beat (extra arms or legs, cut heads, broken eyes, copies, collages) and a broken one is made again; false: you look yourself and press Fix this picture
     explainer_sound_effects: bool = True  # the soft effects (whoosh on a few cuts, hits on the big reveals); false: only voice and music
     explainer_story_cast: bool = True  # the people of a story get one fixed look (a character sheet used as a reference in every picture) and a voice of their own for their quoted lines
     explainer_story_continuity: bool = True  # the story's memory for every picture: lasting states (trapped, injured, wet, night) stay until the story ends them, and each person's face follows the moment (no smiling in sad scenes)
+    explainer_script_models: str = "gemini-3.6-flash,gemini-3.5-flash"  # the script is written by GEMINI_TEXT_MODEL, then by these Gemini models when it is busy (each has its own free quota)
+    explainer_script_groq_backup: bool = False  # false: when every Gemini model is busy the script waits and tries again (Groq's model invents facts and writes weaker Hindi); true: Groq writes it
     explainer_script_review: bool = True  # a small model marks lines that may be wrong, invented or off the topic (it never changes the script)
     explainer_situational_sfx: bool = True  # sounds that fit the story (rain, thunder, fire, footsteps...), planned by a small model; see services/foley.py
-    explainer_synth_sfx: bool = False  # true: a story sound without your file is made by the studio itself (less natural); false: it is left out and listed as needed
+    explainer_synth_sfx: bool = True  # true: a story sound without your own file is made by the studio itself (your files in sfx_dir always win); false: it is left out. Was false for a while and the videos lost almost all story sounds
     sfx_dir: Path = DEFAULT_ASSETS_ROOT / "sfx"  # your own sound files in <name>/ folders win over the studio's own sounds
     explainer_music_per_section: bool = True  # the music changes with the mood of each part of the story (crossfaded)
     explainer_reference_images: bool = True  # beats that explain what something looks like show a real, openly licensed drawing or diagram (Openverse) on the TV
-    explainer_stock_video: bool = True  # some beats of a long video show a free Pixabay clip on a TV next to BINK (needs PIXABAY_API_KEY)
+    explainer_stock_video: bool = True  # some long-video beats show licensed stock footage
     explainer_poses_dir: Path = DEFAULT_ASSETS_ROOT / "characters" / "bink" / "overlays"  # transparent manifest-driven poses beside the stock-video TV
     explainer_studio_image: Path = DEFAULT_ASSETS_ROOT / "backgrounds" / "bink" / "studio.png"  # the dark studio behind the TV
     pixabay_api_key: str = ""  # free stock video for the long videos (empty: only AI pictures are used)
-    explainer_captions: bool = True  # long videos get word-by-word captions (3-4 words, the spoken word in yellow) low in the picture
+    coverr_api_key: str = ""
+    openverse_enabled: bool = True
+    wikimedia_enabled: bool = True
+    stock_allowed_licenses: str = "cc0,pdm,by,pixabay,coverr"
     explainer_second_pictures: bool = False  # True: every beat gets a wide and a close picture and the cuts flip between them; False: one (bigger, 1920 px) picture per scene
     explainer_cron_secret: str = ""  # lets a scheduler start a new video through POST /api/explainer/auto-run (empty: disabled)
+
+    @property
+    def media_licenses(self) -> frozenset[str]:
+        return frozenset(name.strip().lower() for name in self.stock_allowed_licenses.split(",") if name.strip())
+
+    @property
+    def stock_clips_configured(self) -> bool:
+        return bool(("pixabay" in self.media_licenses and self.pixabay_api_key.strip())
+                    or ("coverr" in self.media_licenses and self.coverr_api_key.strip()))
 
     model_config = SettingsConfigDict(
         env_file=(BACKEND_DIR / ".env",),

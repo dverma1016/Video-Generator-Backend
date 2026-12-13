@@ -6,7 +6,6 @@ the project so a creator can change it and render again without regenerating ass
 """
 import hashlib
 import json
-import re
 from pathlib import Path
 
 PLAN_FILE = "editing_plan.json"
@@ -31,7 +30,6 @@ def _decision(beat: dict, span: dict, index: int, section_changed: bool) -> dict
     question = "?" in text or any(word in lower for word in ("क्यों", "कैसे", "क्या", "why", "how", "what"))
     quiet = any(word in delivery for word in ("whisper", "soft", "sad", "calm", "low", "serious"))
     urgent = bool(beat.get("impact")) or any(word in delivery for word in ("urgent", "shout", "shock", "intense", "angry", "surprise"))
-    numeric = bool(re.search(r"\d|प्रतिशत|करोड़|लाख|million|billion|percent", lower))
 
     if urgent:
         motion, transition, grade, atmosphere, energy = "impact", "flash", "vivid", "dramatic", 0.92
@@ -50,7 +48,6 @@ def _decision(beat: dict, span: dict, index: int, section_changed: bool) -> dict
         transition, grade, atmosphere, energy = "cut", "warm" if index % 4 == 0 else "cinematic", "film_grain", 0.45
         reason = "Balanced documentary motion selected from the narration rhythm"
 
-    emphasis = "number" if numeric else "reveal" if urgent else "question" if question else "keyword"
     return {
         "beat": beat["number"],
         "start": round(float(span.get("start", 0)), 3),
@@ -61,7 +58,6 @@ def _decision(beat: dict, span: dict, index: int, section_changed: bool) -> dict
         "transition": transition,
         "grade": grade,
         "atmosphere": atmosphere,
-        "emphasis": emphasis,
         "reason": reason,
         "text": text,
     }
@@ -105,7 +101,7 @@ def load_or_create(root: Path, beats: list[dict], timeline: dict) -> dict:
             for item in fresh["decisions"]:
                 if item["beat"] in overrides:
                     custom = overrides[item["beat"]]
-                    item.update({key: custom[key] for key in ("motion", "intensity", "transition", "grade", "atmosphere", "emphasis", "reason", "custom") if key in custom})
+                    item.update({key: custom[key] for key in ("motion", "intensity", "transition", "grade", "atmosphere", "reason", "custom") if key in custom})
             fresh["generated"] = not bool(overrides)
         except (OSError, ValueError, TypeError, KeyError):
             pass
@@ -129,7 +125,7 @@ def update(root: Path, beat: int, changes: dict) -> dict:
         raise IndexError(beat)
     allowed = {
         "motion": MOTIONS, "transition": TRANSITIONS, "grade": GRADES,
-        "atmosphere": ATMOSPHERES, "emphasis": ("keyword", "number", "reveal", "question", "none"),
+        "atmosphere": ATMOSPHERES,
     }
     for key, choices in allowed.items():
         if key in changes:
@@ -160,6 +156,5 @@ def apply(shots: list, plan: dict) -> None:
         shot.transition = decision["transition"] if first else "cut"
         shot.grade = decision["grade"]
         shot.atmosphere = decision["atmosphere"]
-        shot.emphasis = decision["emphasis"]
-        key = f"{shot.motion}|{shot.motion_intensity}|{shot.transition}|{shot.grade}|{shot.atmosphere}|{shot.emphasis}"
+        key = f"{shot.motion}|{shot.motion_intensity}|{shot.transition}|{shot.grade}|{shot.atmosphere}"
         shot.render_key = hashlib.sha1(key.encode()).hexdigest()[:8]

@@ -16,7 +16,7 @@ def project_dir(project_id: str) -> Path:
 
 def prepare_project_dirs(project_id: str) -> Path:
     root = project_dir(project_id)
-    for name in ("images", "audio", "subtitles", "renders"):
+    for name in ("images", "audio", "renders"):
         (root / name).mkdir(parents=True, exist_ok=True)
     return root
 

@@ -174,6 +174,38 @@ def _retention(token: str, video_id: str, start: date, end: date) -> list[dict]:
     return [{"position": round(float(row.get("elapsedVideoTimeRatio", 0)) * 100), "watch_ratio": round(float(row.get("audienceWatchRatio", 0)) * 100, 1), "relative": round(float(row.get("relativeRetentionPerformance", 0)) * 100, 1)} for row in rows]
 
 
+def _seconds(iso: str) -> int:
+    match = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", iso or "")
+    return int(match.group(1) or 0) * 3600 + int(match.group(2) or 0) * 60 + int(match.group(3) or 0) if match else 0
+
+
+def reach_notes(videos: list[dict], today: date | None = None) -> list[dict]:
+    """Plain-words findings about packaging and reach from the channel's own videos (the sample is small: it says so). Impressions and CTR are not in the API, so they come from the Studio numbers typed in by hand."""
+    today = today or date.today()
+    notes: list[dict] = []
+    seen = [item for item in videos if item.get("published")]
+    silent = [item for item in seen if item.get("views", 0) == 0 and (today - date.fromisoformat(item["published"])).days >= 2 and item.get("privacy", "public") == "public"]
+    if silent:
+        notes.append({"tone": "warn", "title": f"{len(silent)} public video(s) got zero views",
+                      "text": "YouTube showed them to almost nobody, which usually means the title and thumbnail failed to earn the first clicks: " + "; ".join(item["title"][:40] for item in silent[:4]) + ". Type each one's Impressions and CTR from YouTube Studio so the real cause can be told."})
+    with_data = [item for item in seen if item.get("avg_percentage") is not None and item.get("views", 0) >= 3]
+    long_videos = [item for item in with_data if item.get("duration", 0) > 70]
+    if long_videos:
+        average = sum(item["avg_percentage"] for item in long_videos) / len(long_videos)
+        watched = sum(item.get("avg_duration", 0) for item in long_videos) / len(long_videos)
+        notes.append({"tone": "warn" if average < 30 else "info", "title": "Long videos are left early",
+                      "text": f"The long videos keep {average:.0f}% of the video on average (about {watched:.0f} seconds watched). Most people leave in the first minute: the first 30 seconds must show the payoff, not the setup."})
+    if len(with_data) >= 3:
+        best = max(with_data, key=lambda item: item.get("views", 0))
+        rest = sorted(item.get("views", 0) for item in with_data if item is not best)
+        median = rest[len(rest) // 2] if rest else 0
+        if best["views"] >= 3 * max(median, 1):
+            notes.append({"tone": "info", "title": "One video clearly beat the others", "text": f"\"{best['title'][:60]}\" has {best['views']} views, the others about {median} (middle value). Copy what it did differently: its title promise, thumbnail and topic."})
+    if len(videos) < 15:
+        notes.append({"tone": "info", "title": "Small sample", "text": f"Only {len(videos)} videos are measured, so these are hints, not proof. Test one change at a time."})
+    return notes
+
+
 def _learning(windows: dict, traffic: list[dict], retention: list[dict], manual: dict) -> list[dict]:
     notes: list[dict] = []
     avg = windows["28d"]["average_percentage_viewed"]
@@ -206,15 +238,18 @@ def dashboard(config, refresh: bool = False, channel: str = youtube_upload.DEFAU
         age = datetime.now(timezone.utc) - datetime.fromtimestamp(cache.stat().st_mtime, timezone.utc)
         if age < timedelta(hours=CACHE_HOURS):
             return json.loads(cache.read_text(encoding="utf-8"))
-    uploads = _uploaded(config) if channel == youtube_upload.DEFAULT_CHANNEL else []
+    uploads = _uploaded(config) if channel == youtube_upload.DEFAULT_CHANNEL else []  # the videos made in this studio (the channel's other videos are added from YouTube below)
     manual = read_manual(config)
     base = {"channel_id": channel, "connected": youtube_upload.configured(config, channel), "analytics_ready": False, "needs_reconnect": False, "uploads": uploads, "manual": manual, "generated_at": datetime.now(timezone.utc).isoformat()}
     if not base["connected"]:
         script = "youtube_auth.py" + ("" if channel == youtube_upload.DEFAULT_CHANNEL else f" --channel {channel}")
         return {**base, "message": f"Connect YouTube once to load channel analytics (backend/scripts/{script}).", "windows": {}, "daily": [], "traffic": [], "search_terms": [], "videos": [], "learning": []}
     token = youtube_upload.access_token(config, channel)
-    if channel != youtube_upload.DEFAULT_CHANNEL:
-        uploads = _channel_uploads(token)
+    try:
+        known = {item["id"] for item in uploads}
+        uploads = uploads + [item for item in _channel_uploads(token, 15) if item["id"] not in known]  # every video of the channel, not only the ones this studio uploaded
+    except RuntimeError:
+        pass
     try:
         token_info = httpx.get("https://oauth2.googleapis.com/tokeninfo", params={"access_token": token}, timeout=20).json()
         scopes = set(str(token_info.get("scope", "")).split())
@@ -233,20 +268,29 @@ def dashboard(config, refresh: bool = False, channel: str = youtube_upload.DEFAU
     except RuntimeError:
         search_terms = []
     channel = _get(f"{YOUTUBE_URL}/channels", token, {"part": "snippet,statistics", "mine": "true"}).get("items", [{}])[0]
-    ids = [item["id"] for item in uploads[:10]]
-    video_rows = _get(f"{YOUTUBE_URL}/videos", token, {"part": "snippet,statistics,contentDetails", "id": ",".join(ids)}).get("items", []) if ids else []
+    ids = [item["id"] for item in uploads[:15]]
+    video_rows = _get(f"{YOUTUBE_URL}/videos", token, {"part": "snippet,statistics,contentDetails,status", "id": ",".join(ids)}).get("items", []) if ids else []
     by_id = {item["id"]: item for item in video_rows}
+    try:  # what viewers did in each video (the last year): share of the video watched, seconds watched, new subscribers
+        behaviour = {row["video"]: row for row in _report(token, end - timedelta(days=364), end, "views,averageViewPercentage,averageViewDuration,estimatedMinutesWatched,subscribersGained", "video", sort="-views", max_results=200)}
+    except RuntimeError:
+        behaviour = {}
     videos = []
-    for upload in uploads[:10]:
+    for upload in uploads[:15]:
         item = by_id.get(upload["id"], {})
-        snippet, stats = item.get("snippet", {}), item.get("statistics", {})
-        videos.append({**upload, "title": snippet.get("title") or upload.get("title") or upload["id"], "published": snippet.get("publishedAt", "")[:10], "views": int(stats.get("viewCount", 0)), "likes": int(stats.get("likeCount", 0)), "comments": int(stats.get("commentCount", 0)), "manual": manual.get(upload["id"], {})})
+        snippet, stats, seen = item.get("snippet", {}), item.get("statistics", {}), behaviour.get(upload["id"], {})
+        seconds = _seconds(item.get("contentDetails", {}).get("duration", ""))
+        videos.append({**upload, "title": snippet.get("title") or upload.get("title") or upload["id"], "published": snippet.get("publishedAt", "")[:10], "views": int(stats.get("viewCount", 0)), "likes": int(stats.get("likeCount", 0)),
+                       "comments": int(stats.get("commentCount", 0)), "manual": manual.get(upload["id"], {}), "duration": seconds, "format": "short" if 0 < seconds <= 70 else "long", "privacy": item.get("status", {}).get("privacyStatus", "public"),
+                       "avg_percentage": round(float(seen["averageViewPercentage"]), 1) if "averageViewPercentage" in seen else None, "avg_duration": round(float(seen.get("averageViewDuration", 0))), "subscribers": int(seen.get("subscribersGained", 0))})
+    videos.sort(key=lambda item: item["published"], reverse=True)
+    uploads = [{key: item[key] for key in ("id", "url", "kind", "project_id", "title")} for item in videos]
     retention = _retention(token, uploads[0]["id"], start, end) if uploads else []
     windows = {"latest": _window(daily, 1), "7d": _window(daily, 7), "28d": _window(daily, 28)}
     result = {
         **base, "analytics_ready": True, "message": "", "channel": {"title": channel.get("snippet", {}).get("title", "YouTube channel"), **channel.get("statistics", {})},
         "windows": windows, "daily": daily, "traffic": traffic, "search_terms": search_terms, "videos": videos, "retention": {"video_id": uploads[0]["id"] if uploads else "", "points": retention},
-        "learning": _learning(windows, traffic, retention, manual.get(uploads[0]["id"], {}) if uploads else {}),
+        "learning": [*reach_notes(videos), *_learning(windows, traffic, retention, manual.get(uploads[0]["id"], {}) if uploads else {})],
     }
     cache.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return result

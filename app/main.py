@@ -11,8 +11,6 @@ from fastapi.responses import FileResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session, selectinload
 
-from .clips_api import router as clips_router
-from .services import clipper
 from .explainer_api import router as explainer_router
 from .config import get_config
 from .database import get_db, init_db
@@ -38,7 +36,6 @@ async def lifespan(_app: FastAPI):
     bink_storage.sync_bink_assets(get_config())  # BINK images + references come from Supabase Storage
     keypool.install()  # extra Gemini / Groq / Cloudflare accounts take over when one runs out of quota
     explainer.start_scheduler()  # continues paused long videos after a quota reset
-    clipper.start_scheduler()  # and paused Clip Shorts projects
     orchestrator.start_resume_loop()  # the same for Short videos
     yield
 
@@ -88,7 +85,6 @@ def ensure_not_active(project: Project) -> None:
     if project.status in {"queued", "running"}:
         raise HTTPException(status_code=409, detail="This project already has an active generation job")
 
-app.include_router(clips_router)
 app.include_router(explainer_router)
 
 
@@ -182,7 +178,7 @@ def create_project(payload: ProjectCreate, db: Session = Depends(get_db)) -> Pro
     db.commit()
     db.refresh(project)
     project_dir(project.id).mkdir(parents=True, exist_ok=True)
-    short_review.write(project_dir(project.id), auto=payload.auto_approve, second_pictures=get_config().short_second_pictures)
+    short_review.write(project_dir(project.id), second_pictures=get_config().short_second_pictures)
     return project
 
 
@@ -209,7 +205,7 @@ def import_short_script(payload: ShortScriptImport, db: Session = Depends(get_db
     root = project_dir(project.id)
     root.mkdir(parents=True, exist_ok=True)
     (root / "script_source.txt").write_text(payload.script, encoding="utf-8")
-    short_review.write(root, auto=payload.auto_approve, second_pictures=get_config().short_second_pictures)
+    short_review.write(root, second_pictures=get_config().short_second_pictures)
     return project
 
 
@@ -291,7 +287,8 @@ def edit_completed_short(project_id: str, db: Session = Depends(get_db)) -> Job:
 def add_more_short_images(project_id: str, db: Session = Depends(get_db)) -> Job:
     """Expand a sparse Short to one wide + close picture for every spoken beat."""
     project = detailed_project(db, project_id)
-    ensure_not_active(project)
+    if project.status != "completed":
+        raise HTTPException(status_code=409, detail="Finish and approve the Short before expanding its picture plan")
     root = project_dir(project.id)
     try:
         before, after = short_edit.expand_picture_plan(root, project.scenes)

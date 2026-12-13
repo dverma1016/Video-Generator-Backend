@@ -279,6 +279,39 @@ def _run(command: list[str], label: str) -> None:
         raise RuntimeError(f"{label} failed: {(result.stderr or result.stdout)[-800:]}")
 
 
+CLEANUP = "speech-only-v2"  # v2: also cuts the model's fixed outro burst that the first cleaner missed
+
+
+def outro_cut(samples: np.ndarray, rate: int) -> int | None:
+    """Where to cut a take that ends with the speech model's fixed outro burst (about 0.15-0.25 s: loud sound, a gap of digital silence, more sound), or None.
+    Real speech never reaches digital silence (below -75 dB), so that gap in the last 0.4 s, with only a short sound after it, is the sign. The cut is at the start of the dip before the burst."""
+    frame = max(1, round(rate * 0.01))
+    count = len(samples) // frame
+    if count < 60:
+        return None
+    rms = 20 * np.log10(np.sqrt((samples[: count * frame].reshape(count, frame) ** 2).mean(axis=1)) + 1e-9)
+    floor = count - 40
+    gap = [i for i in range(floor, count - 3) if rms[i] < -75]
+    if not gap:
+        return None
+    first = gap[0]
+    if count - gap[-1] > 30:  # more than 0.3 s of sound after the gap: that is speech, not a burst
+        return None
+    index = first
+    while index > floor and rms[index - 1] < -40:  # the near-silent edge of the gap
+        index -= 1
+    run = 0
+    while index > floor and run < 8 and rms[index - 1] > -32:  # the loud first part of the burst
+        index -= 1
+        run += 1
+    dip = 0
+    while index > floor and dip < 8 and rms[index - 1] <= -32:  # the quiet dip between the last word and the burst
+        index -= 1
+        dip += 1
+    cut = (index + 2) * frame
+    return cut if cut >= round(rate * 0.2) else None
+
+
 def clean_voice_ending(path: Path) -> bool:
     """Remove a short isolated TTS outro burst, then make the voice end at zero.
 
@@ -299,7 +332,12 @@ def clean_voice_ending(path: Path) -> bool:
     frame_size = max(1, round(rate * 0.01))
     frame_count = len(samples) // frame_size
     removed = False
-    if frame_count >= 20:
+    burst = outro_cut(samples, rate)
+    if burst is not None:
+        samples = samples[:burst]
+        removed = True
+        frame_count = len(samples) // frame_size
+    if not removed and frame_count >= 20:
         framed = samples[: frame_count * frame_size].reshape(frame_count, frame_size)
         rms = np.sqrt((framed ** 2).mean(axis=1) + 1e-12)
         ending = samples[-max(1, round(rate * 0.05)):]
@@ -551,6 +589,20 @@ class VoiceStudio:
         if wav.is_file() and meta.is_file():
             cached = json.loads(meta.read_text(encoding="utf-8"))
             if cached.get("key") == block.key and cached.get("engine") == self.engine and cached.get("voice") == self._voice_name(block):
+                if cached.get("voice_cleanup") != CLEANUP:  # a take made before the outro cleaner: clean it once, in place (no new voice call)
+                    try:
+                        trimmed = clean_voice_ending(wav)
+                    except (EOFError, wave.Error, OSError):  # not a readable take: leave it to the usual checks
+                        trimmed = False
+                    if trimmed:
+                        cached["duration"] = self.duration(wav)
+                        for word in cached.get("words", []):
+                            word["end"] = min(word["end"], cached["duration"])
+                            word["start"] = min(word["start"], word["end"])
+                        for stale in directory.glob(f"block_{block.index:03d}.x*.wav"):  # the paced copies are made again from the clean take
+                            stale.unlink(missing_ok=True)
+                    cached["voice_cleanup"] = CLEANUP
+                    meta.write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
                 if cached.get("verified") or not self.verify_key or not self._verify(wav, block):  # a take from before the check existed is checked once
                     if self.verify_key and not cached.get("verified"):
                         cached["verified"] = True
@@ -610,7 +662,7 @@ class VoiceStudio:
         result = {
             "key": block.key, "engine": engine, "voice": voice,
             "model": self.last_model if engine == "gemini" else "edge-tts",
-            "voice_cleanup": "speech-only-v1", "duration": duration, "words": words,
+            "voice_cleanup": CLEANUP, "duration": duration, "words": words,
         }
         meta.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
         return {"wav": wav, **result}

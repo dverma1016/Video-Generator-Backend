@@ -18,6 +18,16 @@ NO_CHARACTER_RULE = (
 )
 
 
+def default_theme(channel: str | None, config=None) -> str:
+    """The picture look a channel's videos get unless the owner picks another one: Bink = anime film, Bink AI = clay stop-motion (set in config: BINK_THEME, BINKAI_THEME)."""
+    channel = normalise(channel)
+    if config is not None:
+        value = getattr(config, "binkai_theme" if channel == "binkai" else "bink_theme", "")
+        if value:
+            return value
+    return "clay" if channel == "binkai" else "anime_cel"
+
+
 def normalise(channel: str | None) -> str:
     channel = (channel or "").strip().lower()
     return channel if channel in CHANNEL_IDS else DEFAULT_CHANNEL

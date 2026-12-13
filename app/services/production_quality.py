@@ -115,10 +115,11 @@ def bible_prompt(script: dict) -> str:
     bible = script.get("visual_bible") or {}
     if not bible:
         return ""
+    # only the look (style, colours, light): the camera, depth and location notes name things like "split-screen", "telescope domes" or "Bink" and made every picture a collage of the same place
     return (
-        f"Visual bible for every scene: {bible.get('art_direction', '')}. Palette: {', '.join(bible.get('palette', []))}. "
-        f"Lighting: {bible.get('lighting', '')}. Camera: {bible.get('camera_language', '')}. "
-        f"Depth: {'; '.join(bible.get('depth_rules', []))}. Continuity: {'; '.join(bible.get('continuity_rules', []))}. "
+        f"Visual style for every scene: {bible.get('art_direction', '')}. Palette: {', '.join(bible.get('palette', []))}. "
+        f"Lighting: {bible.get('lighting', '')}. One single picture per scene, never a split screen or collage. "
+        f"Continuity: {'; '.join(bible.get('continuity_rules', []))}. "
         f"Never show: {'; '.join(bible.get('forbidden', []))}."
     )
 

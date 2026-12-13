@@ -216,6 +216,14 @@ def face_of(script: dict, number: int, who: str) -> str:
     return ""
 
 
+def body_of(script: dict, number: int, who: str) -> str:
+    """What one person's body does at this beat ('' when unknown), used to pick the matching pose drawing of their sheet."""
+    for person in moment(script, number).get("people", []):
+        if _norm(person["who"]) == _norm(who):
+            return person.get("body", "")
+    return ""
+
+
 def is_happy(text: str) -> bool:
     return bool(HAPPY.search(text or ""))
 

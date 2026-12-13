@@ -43,6 +43,29 @@ def rule_flags(text: str, hindi: bool) -> list[str]:
     return flags
 
 
+GREETING = re.compile(r"नमस्ते|नमस्कार|दोस्तों|दोस्त\b|स्वागत|आज हम|आज के वीडियो|इस वीडियो में|\bnamaste\b|\bdoston\b|\bwelcome\b|\baaj hum\b|\bis video (?:mein|me)\b|\bhello\b|\bhi guys\b", re.I)
+OPENING_WORDS = 75  # about 30 seconds of narration
+
+
+def opening_flags(beats: list[dict]) -> dict[int, list[str]]:
+    """{beat number: notes} for the first 30 seconds. Both channels lose most viewers within the first minute (long videos keep about 15% of the video): the opening must
+    start with the strongest fact or event, not a greeting, and the first 30 seconds (about 75 words) must contain a hook or a reveal (an impact beat or a question)."""
+    found: dict[int, list[str]] = {}
+    words = 0
+    hooked = False
+    for beat in beats:
+        text = str(beat.get("text", ""))
+        if words >= OPENING_WORDS:
+            break
+        if GREETING.search(text):
+            found.setdefault(beat["number"], []).append("Opens with a greeting or an introduction. Start with the strongest fact or event of the story; greet later, if at all.")
+        hooked = hooked or bool(beat.get("impact")) or "?" in text or "？" in text
+        words += len(text.split())
+    if beats and not hooked:
+        found.setdefault(beats[0]["number"], []).append(f"The first 30 seconds (about {OPENING_WORDS} words) have no hook or reveal. Put the strongest fact, number or question first, and show the payoff before the setup.")
+    return found
+
+
 class Issue(BaseModel):
     beat: int
     issue: str

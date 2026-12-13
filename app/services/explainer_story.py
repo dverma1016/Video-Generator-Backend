@@ -41,15 +41,26 @@ OUTLINE_SYSTEM = """You are the head writer of a popular long-form YouTube expla
 
 {facts}
 
-PLAN
+KIND (`kind`): "story" when the topic is a real event, mission or person's life (a survival, a disaster, a rescue, a discovery, a space mission, a crime, someone's choice that changed everything); "explainer" when it answers how or why something works. The two are planned differently:
+
+PLAN FOR A STORY (kind = story) - a documentary that grips like a film:
+- 7 to 9 sections, each a CHAPTER of what really happened, in time order, with a short dramatic heading (for example "चौबीस घंटे दूर", "टाइटन के लिए छोड़ा गया रास्ता").
+- The first section is a COLD OPEN (5-10 beats): start at the most gripping real moment (or the latest news), say exactly what is at stake, then turn back: "but how did it get here? It begins in ...".
+- Every middle chapter has ONE turning point (a discovery, a decision, a disaster, a rescue) and ends on the question the next chapter answers.
+- The last chapter says what it all meant and ends on one quiet, unforgettable line; no lecture, no "this teaches us".
+- DEPTH: each `summary` names the exact dates, places, numbers, names and the turning point of that chapter, and the question it ends on.
+
+PLAN FOR AN EXPLAINER (kind = explainer):
 - 6 to 9 sections. The first is the HOOK (4-6 beats): a surprising claim or question that makes it impossible to leave, then the promise of what the viewer will learn. The last is the PAYOFF (5-8 beats): connect the topic to the viewer's own life and end on one memorable line.
 - The middle sections each answer one interesting question and build on each other; every section adds a new surprising fact or idea. No filler, no repeating points.
 - STORY ARC: the hook asks one big question and quietly promises a surprising answer that is only given in the payoff (an open loop). Section by section the viewer gets the building blocks, then a twist ("but it gets stranger"), then the answer. When the topic has a common myth, one section busts it (myth versus fact).
 - DEPTH: each section's `summary` names (1) the question it answers, (2) the surprising answer, (3) HOW or WHY it works, step by step, (4) one everyday example or analogy from Indian daily life (chai, cricket, trains, phones, the kitchen) and (5) the teaser question that leads into the next section. A section that only lists facts is not allowed.
+
+FOR BOTH:
 - The `beats` numbers of all sections add up to about {beats}.
 - Each section has its own `mood` (one of {moods}) that matches the emotion of THAT section so the music changes with the story: a curious opening = light, a calm explanation = calm, danger or mystery = dark, a big wonder = epic. Neighbouring sections may share a mood.
 - `title`: a curiosity title in English, at most 70 characters, that does not give away the answer. `title_hindi`: the same idea in Hindi (Devanagari).
-- `setting`: ONE ENGLISH sentence (Latin letters, even when the narration is Hindi) describing the overall look of the pictures (colour mood, era, kinds of places), never ONE single room or spot: the pictures travel wherever each beat needs, for example "a bright, friendly cartoon world that moves from busy streets to the inside of the human body and a science lab".
+- `setting`: ONE ENGLISH sentence (Latin letters, even when the narration is Hindi) describing the overall look of the pictures: FIRST the exact ERA and PLACE the story happens in and what belongs to that time (clothes, buildings, tools, technology), THEN the colour mood. When the topic is about the past (the first farmers, the Stone Age, ancient Egypt, a war, an invention), the pictures MUST live in that past and the sentence says so plainly, for example "the Fertile Crescent about twelve thousand years ago: Neolithic hunter-gatherers in hide clothes with stone and bone tools, wild grassland, rivers and mud-brick huts, no metal and nothing modern, warm earthy cartoon colours"; only a topic about today gets a modern world. Never ONE single room or spot: the pictures travel wherever each beat needs. For a topic about the human body or science today, for example "a bright, friendly cartoon world that moves from busy streets to the inside of the human body and a science lab".
 - `mood`: the background music mood, one of {moods}.
 - `health`: true when the topic is about the human body, health, medicine, food or fitness, otherwise false.
 - `hook`: the first spoken line, written in the video's language: a surprising moment or question the viewer feels personally, in everyday words (no technical or medical term, no greeting, no "in this video").
@@ -66,7 +77,17 @@ HOOK: the first beat of the video is the hook itself: a surprising moment, pictu
 
 ADVERTISER-FRIENDLY (YouTube monetisation): explain only well-established facts. No medical advice, diagnosis, treatment, cure or "do this to avoid a disease" claims; no conspiracy or unverified claims; nothing sexual, graphic, violent, hateful or shocking; no insulting or accusing real people; no promoting products or brands.
 
-DEPTH AND STORYTELLING (this is what keeps people watching)
+THE WRITING STANDARD (every section, both kinds - this is what makes a script meaningful and perfect)
+- Every beat is ONE complete, clear sentence that carries ONE concrete thing the viewer did not know a moment ago: a date, a number, a name, a place, a physical detail, an action, a decision or its consequence. A beat that only says something general ("life is uncertain", "this teaches us", "it was a hard time", "everyone was shocked") is not allowed.
+- Each beat follows from the one before it (cause, then effect; question, then answer; plan, then what went wrong). Use small joints such as "लेकिन", "इसीलिए", "फिर", "उसी समय", "मगर" so the narration flows like one story, never a list.
+- Exact and true: real dates, distances, counts and names, said as words ("चौदह नवंबर को", "सात सौ बाईस किलो", "लगभग छह अरब किलोमीटर"). When something is not certain, say so in the same line ("माना जाता है", "शायद"). Never invent a number, a quote presented as a record, or a detail.
+- Save the strongest words for the real turning points; most beats are calm and precise, so the few big moments hit hard.
+- Write it like this quality reference (a different topic - never copy its content, only its precision, rhythm and flow):
+  "आज पृथ्वी ने अपनी सबसे दूर भेजी मशीन की आवाज़ खो दी है।" / "वह पूरी तरह चुप नहीं है, लेकिन उसका डेटा आना बंद है।" / "चौदह नवंबर को वॉयजर वन ने अचानक जानकारी भेजना रोक दिया था।" / "धरती को अब भी उसका बेहद कमजोर कैरियर सिग्नल मिल रहा है।" / "इसका मतलब मशीन शायद जीवित है, पर बोल नहीं पा रही है।" / "क्योंकि एक कमांड को वहाँ पहुँचने में पूरे चौबीस घंटे लगते हैं।" / "पहले उसे दूसरे चाँद का किनारा समझा गया, फिर सच खुला।" / "वह बादल एक सक्रिय ज्वालामुखी का विस्फोट था।" / "टाइटन को देखने का फैसला उसे हमेशा के लिए ग्रहों से दूर ले गया।" / "हमने उसे इसलिए भेजा, क्योंकि हम ब्रह्मांड से बात करना चाहते थे।"
+
+FOR A STORY (the KIND given below is "story"): tell it as a documentary, in time order. Each beat is one precise moment: who, when, where, what happened, and what it caused. No jokes, no "you" lectures, no kitchen or cricket analogies (one only if a physical fact truly needs it), no moral lesson before the last section. Build tension with real details (the time left, the distance, the water left, the signal that stopped), and end the section on the turn or question the next section answers.
+
+FOR AN EXPLAINER (the KIND given below is "explainer"):
 - Build the section in this order: (1) a question or tension that makes the viewer curious, (2) the surprising answer in one clear sentence, (3) the mechanism: explain HOW or WHY it works, step by step, cause then effect, in at least three beats with concrete detail, (4) one everyday example or analogy from Indian daily life, (5) a twist or a myth-versus-fact moment ("but here is the strange part"), (6) a one-line takeaway. Unless this is the last section, end with a question that the next section answers (an open loop).
 - Prefer specifics over generalities: a real number, a real place, a real example, only when you are sure it is well established (otherwise say "about" or "researchers believe"). Never invent a statistic.
 - Connect the beats so each one leads to the next ("isliye", "lekin", "aur yahi wajah hai" in the video's language); never write a list of separate facts.
@@ -74,10 +95,10 @@ DEPTH AND STORYTELLING (this is what keeps people watching)
 - No filler: no "let us begin", no "in this video we will", no repeating what was just said, no vague praise ("amazing", "incredible") without the fact that makes it amazing.
 
 EACH BEAT
-- `text`: one spoken sentence or two short ones, {low}-{high} words, about {beat_seconds} seconds of speech. Mix quick hits with one longer sentence for rhythm. Talk to the viewer ("you"). Concrete details, surprising facts, a little humour, no filler.
+- `text`: one spoken sentence (two only when both are short), {low}-{high} words, about {beat_seconds} seconds of speech, following THE WRITING STANDARD. Mix quick hits with one longer sentence for rhythm. An explainer may talk to the viewer ("you") and add a light touch of humour; a story never does.
 - `delivery`: a short director's note in English for the voice that names the REAL emotion of this moment, so the voice actor performs it (for example "curious, warm storytelling", "hushed and amazed", "frightened and trembling", "shocked whisper", "low and ominous", "heavy-hearted, close to tears", "desperate and breathless", "warm relief"). A scary moment must say "frightened", a secret or a quiet dark moment "whisper", a sad one "sad". Keep it the same across neighbouring beats and change it when the emotion changes.
 - DIALOGUE: when this section tells a story about people (a real event, a survival story, a historical moment), let those people speak 1 to 3 times in the section, so the viewer hears them, not only the narrator: a short line they say to each other, inside `text` in curly quotes “...” with the narrator naming the speaker before it (for example: मॉरिस ने धीरे से कहा, “हम हार नहीं मानेंगे।”). At most ONE quote per beat; a back-and-forth goes over neighbouring beats (the next beat: मारालिन ने जवाब दिया, “...”). Prefer words the people are reported to have said; otherwise a short, believable line of what they felt in that moment (fear, hope, a joke to keep going) that adds no new fact and never changes what really happened. Never put a quote in a section that only explains things, and never give the narrator or {character} a quote.
-- `image_prompt`: ONE dense English sentence describing what is visible in the picture: the place, the objects and props, the lighting and the composition. When a person is in intense fear in this beat, the picture is a close-up of that person's terrified face (wide eyes, raised brows, open mouth) with the background completely blurred (shallow depth of field). Show the SUBJECT ITSELF, big and clear, like a friendly educational cutaway or diagram (for the heart: the heart cut open with its chambers, valves and blood flow; for a city: the city), never a TV, screen, poster or painting that shows the subject. Change the place in almost every beat: never the same room or background twice in a row, and never a living room. Use a clear visual metaphor for abstract ideas. Never ask for written words, numbers, logos or real people's faces. Vary the shots (wide, close-up, from above). {picture_rules}
+- `image_prompt`: ONE dense English sentence describing what is visible in the picture: the place, the objects and props, the lighting and the composition. When a person is in intense fear in this beat, the picture is a close-up of that person's terrified face (wide eyes, raised brows, open mouth) with the background painted soft and blurry behind the face (still a flat 2D cartoon). Show the SUBJECT ITSELF, big and clear, like a friendly educational cutaway or diagram (for the heart: the heart cut open with its chambers, valves and blood flow; for a city: the city), never a TV, screen, poster or painting that shows the subject. Change the place in almost every beat: never the same room or background twice in a row, and never a living room. Use a clear visual metaphor for abstract ideas. Never ask for written words, numbers, logos or real people's faces. Vary the shots (wide, close-up, from above). {picture_rules}
 - `bink`: "none" in most beats. {character} is shown ONLY where he is needed: when he speaks to the viewer, explains or points something out, or reacts at a key moment (a surprise, a joke, a question). Then give one English phrase for what he does and feels (for example "points at the cave painting with an amazed face"). Never in story scenes, scenery, close-ups of the subject, diagram pictures or scenes about real people and events: the story itself is the picture there. At most 2 of every 10 beats, and never in two beats in a row.
 - `impact`: true for the single biggest reveal of this section (at most one beat), otherwise false.
 - `pause_before`: 0.6 on the first beat of the section, otherwise 0.
@@ -95,7 +116,10 @@ PICTURE_RULES = (
     "Every picture is ONE real moment that a camera could film, rich in detail: the exact place and era (for example 'a Hiroshima street in August 1945', 'an eighteenth-century English village'), "
     "the time of day and the light, the weather, the materials and textures, things in the foreground and in the background, and for people their age, nationality and looks that fit the "
     "story's country and era, their period clothes, their pose and a clear facial expression. Never a timeline, chart, calendar, map with pins, infographic, split screen, collage or "
-    "anything that needs written words or numbers to make sense: show the moment itself instead (not 'a calendar showing 6 August' but 'the engineer walking to the shipyard in the hot morning sun')."
+    "anything that needs written words or numbers to make sense: show the moment itself instead (not 'a calendar showing 6 August' but 'the engineer walking to the shipyard in the hot morning sun'). "
+    "ERA LOCK: every picture belongs to the time of ITS OWN line. When the line is about the distant past (the first humans, the first farmers, the Stone Age, ancient civilisations) draw THAT world: people in hide, fur or simple woven clothes, "
+    "tools of stone, bone, wood and clay, huts of branches, mud or hide, wild land, fires and rivers, and nothing that did not exist then (no metal machines, tractors, modern clothes, modern houses, roads, plastic, electric light or screens). "
+    "Only a line about today shows the modern world; a line that compares then and now shows each side in its own era."
 )
 
 SHORT_SECONDS_PER_BEAT = 4.3  # a Short beat is one quick spoken sentence (7-11 words)
@@ -112,7 +136,7 @@ PLAN
 - Plain everyday words only. A technical term (REM, neuron, hormone names) is allowed only when the same line explains it with an everyday comparison; prefer to skip it.
 - Each section has its own `mood` (one of {moods}) that matches its emotion, so the music follows the story.
 - `title`: a curiosity title, at most 70 characters, that does not give away the answer. `title_hindi`: the same idea in Hindi (Devanagari).
-- `setting`: ONE ENGLISH sentence (Latin letters) about the overall look of the pictures (era, country, colour mood). The pictures travel to a different place in nearly every beat, so never describe ONE single room or spot.
+- `setting`: ONE ENGLISH sentence (Latin letters) describing the overall look of the pictures: FIRST the exact ERA and PLACE the story happens in and what belongs to that time (clothes, buildings, tools, technology), THEN the colour mood. When the topic is about the past (the first farmers, the Stone Age, ancient Egypt, a war, an invention), the pictures MUST live in that past and the sentence says so plainly, for example "the Fertile Crescent about twelve thousand years ago: Neolithic hunter-gatherers in hide clothes with stone and bone tools, wild grassland, rivers and mud-brick huts, no metal and nothing modern, warm earthy cartoon colours"; only a topic about today gets a modern world. Never ONE single room or spot: the pictures travel wherever each beat needs.
 - `mood`: the background music mood, one of {moods}.
 - `health`: true when the topic is about the human body, health, medicine, food or fitness, otherwise false.
 - `hook`: the first spoken line, written in the video's language.
@@ -126,6 +150,7 @@ LANGUAGE (field `text`): {language_rules}
 
 THIS IS A STORY, NOT A LESSON
 - Every beat moves the story forward: a person, a place, a moment, what happened, what it meant. Short, vivid, spoken sentences, {low}-{high} words each, about {beat_seconds} seconds of speech. Talk to the viewer.
+- Every beat carries ONE concrete thing (a date, a number, a name, a place, an action or its result), said exactly and truly; beats follow each other as cause and effect ("लेकिन", "इसीलिए", "फिर"). Never a general line such as "life is uncertain" or "this teaches us".
 - Plain everyday words. No jargon and no scientific terms; if one is unavoidable, explain it in the same line with an everyday comparison. Never stack metaphors on metaphors.
 - No filler, no "let us see", no repeated points, no greeting, no "in this video". Never end a beat or the section with a question that is answered "next" and never mention a next part, next video or next question: the Short answers everything itself.
 - Write every word of `text` in Devanagari when the language is Hindi, English words included (ब्रेन, न्यूरॉन, रिसर्च): never Latin letters in `text`, because the voice reads them badly.
@@ -135,7 +160,7 @@ EACH BEAT
 - `text`: the spoken line.
 - `delivery`: a short English director's note for the voice that names the REAL emotion of THIS line, so the voice actor performs it ("hushed and amazed", "warm, a little teasing", "quick and excited", "frightened and trembling", "shocked whisper", "heavy-hearted, close to tears"). A scary moment must say "frightened", a secret or a quiet dark moment "whisper". Change it when the emotion changes.
 - DIALOGUE: when the story is about people, let them speak once or twice, so the viewer hears them: a short line inside `text` in curly quotes “...” with the narrator naming the speaker before it (for example: उसने काँपती आवाज़ में कहा, “कोई है?”). At most ONE quote per beat. Prefer words the people are reported to have said; otherwise a short, believable line of what they felt that adds no new fact. Never give the narrator or {character} a quote.
-- `image_prompt`: ONE dense English sentence for ONE tall vertical picture that a camera could film: the exact place, time of day and light, the subject BIG and close in the centre, a clear facial expression for people. When a person is in intense fear, a close-up of their terrified face with the background completely blurred (shallow depth of field). Every beat is a DIFFERENT place or a different angle on the subject: never the same room, backdrop or composition as the previous beat, and never repeat the same props (no wall posters or screens that show the subject; show the subject itself). Never ask for written words, numbers or logos. {picture_rules}
+- `image_prompt`: ONE dense English sentence for ONE tall vertical picture that a camera could film: the exact place, time of day and light, the subject BIG and close in the centre, a clear facial expression for people. When a person is in intense fear, a close-up of their terrified face with the background painted soft and blurry behind the face (still a flat 2D cartoon). Every beat is a DIFFERENT place or a different angle on the subject: never the same room, backdrop or composition as the previous beat, and never repeat the same props (no wall posters or screens that show the subject; show the subject itself). Never ask for written words, numbers or logos. {picture_rules}
 - `bink`: "none" in most beats. {character} is shown ONLY where he is needed: when he speaks to the viewer or reacts at the key moment. Then one English phrase for what he does and feels. Never in story scenes or close-ups of the subject. At most 2 of every 10 beats, and never two in a row; a short story may have him once or not at all.
 - `impact`: true for the single biggest reveal (at most one beat in the whole section), otherwise false.
 - `pause_before`: 0.6 on the first beat of the section, otherwise 0.
@@ -156,6 +181,7 @@ class OutlineSection(BaseModel):
 class Outline(BaseModel):
     title: str
     title_hindi: str = ""
+    kind: str = "explainer"  # "story" (a real event, told as a documentary) or "explainer" (how or why something works)
     hook: str = ""
     setting: str
     mood: str = "warm"
@@ -235,6 +261,13 @@ def clean(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("​", "")).strip()
 
 
+FILLER_LINE = re.compile(  # the lines a weak script falls back on: a greeting, "in this video", "did you know", a moral lesson
+    r"दोस्तों|आज हम (जानेंगे|बात करेंगे|देखेंगे)|इस वीडियो (में|मे)|क्या आप जानते (हैं|है)|हमें (यह )?सिखा(ती|ता|ते) (है|हैं)|सबक (मिलता|देता|देती)|"
+    r"\bin this video\b|\btoday we will\b|\bdid you know\b|\bthis (story )?teaches us\b",
+    re.IGNORECASE,
+)
+
+
 def check_section(beats: list[Beat], wanted: int, language: str, short: bool = False) -> str:
     """'' when the section is usable, otherwise what is wrong (it goes back to the model once)."""
     if not wanted * 0.6 <= len(beats) <= wanted * 1.5 + 1:
@@ -247,6 +280,10 @@ def check_section(beats: list[Beat], wanted: int, language: str, short: bool = F
         return "`image_prompt`, `bink` and `delivery` must be in English (Latin letters); only `text` is in the narration language."
     if any(len(beat.text.split()) > 32 for beat in beats):
         return "Some `text` fields are far too long; keep each to one or two short sentences."
+    filler = [beat.text for beat in beats if FILLER_LINE.search(beat.text)]
+    if filler:
+        return (f"These lines are empty filler, not narration: {' / '.join(filler[:3])}. Replace each with a line that carries one concrete fact or moment "
+                "(a date, number, name, place, action or its result); no greeting, no 'in this video', no lesson such as 'this teaches us'.")
     if short:
         if language == "hi" and any(re.search(r"[A-Za-z]", beat.text) for beat in beats):
             return "Some `text` fields contain Latin letters. Write every word of `text` in Devanagari (for example ब्रेन, रिसर्च, न्यूरॉन)."
@@ -303,7 +340,7 @@ def write_script(
         ) + (channels.NO_CHARACTER_RULE if no_character else "")
         plan = "\n".join(f"{i}. {s.heading}: {s.summary}" for i, s in enumerate(outline.sections, start=1))
         user = (
-            f"VIDEO: {outline.title}\nNarration language: {language_name}\n\nFULL PLAN\n{plan}\n\n"
+            f"VIDEO: {outline.title}\nKIND: {'story' if outline.kind.strip().lower() == 'story' else 'explainer'}\nNarration language: {language_name}\n\nFULL PLAN\n{plan}\n\n"
             f"WRITE SECTION {index} of {len(counts)}: \"{section.heading}\" - {section.summary}\nNumber of beats: exactly {wanted}.\n"
             + (f"The narration just before this section ended with:\n- " + "\n- ".join(previous[-3:]) + "\nContinue naturally from there without repeating it.\n" if previous else
                f"This is the opening of the video. The hook idea: {outline.hook}\n")
@@ -350,7 +387,9 @@ def finish_sections(sections: list[dict], short: bool = False) -> None:
         place_show(sections)
     limit_bink(sections)
     if not short:
-        limit_stock(sections, enabled=bool(get_config().pixabay_api_key and get_config().explainer_stock_video), diagrams=bool(get_config().explainer_reference_images), share=0.33)
+        config = get_config()
+        limit_stock(sections, enabled=config.explainer_stock_video and config.stock_clips_configured,
+                    diagrams=config.explainer_reference_images, share=0.33)
 
 
 def section_mood(value: str, fallback: str) -> str:

@@ -43,6 +43,10 @@ CHARACTERS:                                     <- optional but strongly advised
 | `HEALTH:` | no | `yes` for body, health or food topics (adds the safe wording checks). |
 | `CHARACTERS:` | advised | The people of the story, one per line (see below). |
 
+### Optional Publish copy
+
+Add these headers above the first section to supply the project's publishing copy. Include all four required fields together: `PUBLISH_TITLE` (up to 100 characters), `PUBLISH_DESCRIPTION` (use literal `\n` for a line break), `THUMBNAIL_TEXT` (the exact overlay), and `THUMBNAIL_SCENE` (the composition to draw). Use comma-separated `PUBLISH_TAGS` and `PUBLISH_HASHTAGS` for the optional lists. The publishing kit uses these fields when it prepares the copy and external thumbnail prompt.
+
 ### Characters (one line each, starting with `-`)
 
 ```
@@ -111,3 +115,9 @@ Older scripts still work: a Short written with `SCRIPT:` and `Narrator:` lines, 
 ## What happens next
 
 You paste the text under "Use my own script" (Short videos or Long videos page). The studio checks it (and tells you what to change if something is wrong), plans a picture for every line, and then runs the usual steps with your approval at each one: script, pictures, voice, render.
+
+## Depth direction per line: `|| parallax: ...`
+Add after a line, like `|| picture:`. `off` disables depth for the beat, `on` requests depth with an automatic move, or name a move: `truck`, `arc`, `dolly_in`, `dolly_out`, `rise`, `drift`. Optionally use `|| layers: FG …; MG …; BG …` to describe the planes in the single scene keyframe. See [PARALLAX_WORKFLOW.md](PARALLAX_WORKFLOW.md) for examples and the separate PNG plate workflow.
+
+## Pause and real footage per line
+`|| pause: 2` silence before the line (0 to 4 seconds). `|| stock: ancient ruins` real video clip, `|| diagram: human heart` real diagram for that line (the writer's choice wins over the director's). A pasted long script under 5.5 minutes is refused: see `SCRIPT_BRIEF.md`.

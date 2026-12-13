@@ -94,7 +94,6 @@ class ProjectCreate(BaseModel):
         if value != AUTO and value not in VISUAL_STYLES:
             raise ValueError(f"unknown visual style '{value}'")
         return value
-    auto_approve: bool = False  # True: do not stop for approval after the story, the pictures and the voice
 
 
 class ShortScriptImport(BaseModel):
@@ -106,7 +105,6 @@ class ShortScriptImport(BaseModel):
     target_duration: int = Field(default=60, ge=10, le=180)
     resolution: Literal["720x1280", "1080x1920"] = "1080x1920"
     visual_style: str = AUTO
-    auto_approve: bool = False
 
     @field_validator("genre")
     @classmethod

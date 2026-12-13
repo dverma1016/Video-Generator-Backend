@@ -1,4 +1,4 @@
-"""Long explainer videos (6-10 minutes, 16:9, Hindi or English, one recurring character), kept apart from the animation studio and Clip Shorts.
+"""Long explainer videos (6-10 minutes, 16:9, Hindi or English, one recurring character).
 
 Stages, each safe to repeat (finished work is kept on disk): script -> [approval] -> pictures -> voice -> render -> publishing kit (research, titles, description, tags, and external-AI thumbnail prompts).
 When a free daily quota runs out (Cloudflare pictures, Gemini voice) the project pauses and continues by itself after the reset."""
@@ -14,11 +14,12 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from ..config import get_config
+from ..config import REPOSITORY_ROOT, get_config
 from .bink_assets import BinkAssetLibrary, pose_score
 from .cloudflare_images import CloudflareImages, ImageFlagged, ImageQuotaExhausted
-from .captions import Providers, build_captions
+from .llm import Providers
 from . import cast as casting
+from . import layer_studio, visual_themes
 from . import objects as subjects
 from . import continuity, editing_director, foley, picture_check, production_quality, reference_image, script_import, script_review, stock_video, topic_intelligence
 from . import channels
@@ -257,6 +258,11 @@ def frame_size(state: dict) -> tuple[int, int]:
     return (768, 1344) if is_short(state) else (1920, 1088)
 
 
+def generation_size(state: dict) -> tuple[int, int]:
+    """The size asked from the picture model. 1344x768 (the proven size) always gives ONE picture; at 1920 px the model drew comic-page collages of 3-5 panels."""
+    return (768, 1344) if is_short(state) else (1344, 768)
+
+
 def project_dir(project_id: str) -> Path:
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{3}", project_id):
         raise ValueError("Invalid project identifier")
@@ -280,7 +286,37 @@ def state_or_empty(project_id: str) -> dict:
         return {}
 
 
-def write_state(project_id: str, **changes) -> dict:
+SCRIPT_EVENT_LIMIT = 48
+ACTIVITY_LIMIT = 100
+_COUNTER_LINE = re.compile(r"^(?P<head>.*?)(?P<done>\d+)\s*(?:of|/)\s*(?P<total>\d+)(?P<tail>.*)$")
+
+
+def _log_activity(state: dict, changes: dict, timestamp: str) -> None:
+    """The live log the studio shows at the bottom of every page: one short line each time the project says something new (any stage), newest last.
+    A counter such as 'Pictures 41 of 91' moves in place instead of adding a line per picture."""
+    status, message = changes.get("status"), changes.get("message")
+    stage = changes.get("stage", state.get("stage", ""))
+    level, text = "info", None
+    if message is not None and message != state.get("message"):
+        text = " ".join(str(message).split())[:160]
+    if status in ("failed", "paused", "completed", "cancelled") and status != state.get("status"):
+        level = {"failed": "error", "paused": "warn", "cancelled": "warn", "completed": "ok"}[status]
+        text = text or {"failed": "Stopped.", "paused": "Paused.", "cancelled": "Cancelled.", "completed": "Finished."}[status]
+    if not text:
+        return
+    events = list(state.get("activity") or [])
+    last = events[-1] if events else None
+    now, before = _COUNTER_LINE.match(text), _COUNTER_LINE.match(last["text"]) if last else None
+    if last and now and before and now["head"] == before["head"] and last.get("stage") == stage:
+        events[-1] = {**last, "at": timestamp, "text": text, "level": level}
+    elif last and last["text"] == text:
+        return
+    else:
+        events = [*events[-(ACTIVITY_LIMIT - 1):], {"id": (last or {}).get("id", 0) + 1, "at": timestamp, "stage": stage, "level": level, "text": text}]
+    state["activity"] = events
+
+
+def write_state(project_id: str, *, script_event: tuple[str, str] | None = None, **changes) -> dict:
     with _state_lock:
         if project_id in _cancelling and changes.get("status") not in ("cancelled", "completed"):
             raise Cancelled(project_id)
@@ -288,15 +324,51 @@ def write_state(project_id: str, **changes) -> dict:
             raise SteppedAside(project_id)
         path = project_dir(project_id) / "state.json"
         state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        timestamp = datetime.now(timezone.utc).isoformat()
+        if state.get("stage") == "script" and script_event is None:
+            script_event = {
+                "paused": ("pause", "Paused by a provider limit. Saved work will be reused."),
+                "failed": ("error", "Script preparation stopped. See the project error."),
+                "cancelled": ("pause", "Script preparation cancelled. Saved work is still available."),
+            }.get(changes.get("status", ""))
+        if script_event:
+            phase, message = script_event
+            events = state.get("script_events") or []
+            last = events[-1] if events else {}
+            if (phase, message) != (last.get("phase"), last.get("text")):
+                event = {"id": last.get("id", 0) + 1, "at": timestamp, "phase": phase, "text": message}
+                state["script_events"] = [*events[-(SCRIPT_EVENT_LIMIT - 1):], event]
+        _log_activity(state, changes, timestamp)
         state.update(changes)
-        state["updated_at"] = datetime.now(timezone.utc).isoformat()
+        state["updated_at"] = timestamp
         temporary = path.with_name("state.json.part")  # written whole, then swapped in: a stop in the middle of a write never leaves an empty state
         temporary.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
         temporary.replace(path)
         return state
 
 
+_list_cache: dict = {"key": None, "items": []}
+
+
 def list_projects() -> list[dict]:
+    # The studio asks for this list every few seconds. Reading and parsing every state.json each time is wasted work, so
+    # the list is rebuilt only when a state file really changed (one cheap stat per project instead of a full read).
+    stamps = [str(root_dir())]
+    for path in sorted(root_dir().iterdir(), reverse=True):
+        try:
+            info = (path / "state.json").stat()
+            stamps.append((path.name, info.st_mtime_ns, info.st_size))
+        except OSError:
+            continue
+    key = tuple(stamps)
+    if _list_cache["key"] == key:
+        return list(_list_cache["items"])
+    projects = _build_project_list()
+    _list_cache["key"], _list_cache["items"] = key, projects
+    return list(projects)
+
+
+def _build_project_list() -> list[dict]:
     projects = []
     for path in sorted(root_dir().iterdir(), reverse=True):
         if (path / "state.json").is_file():
@@ -355,9 +427,22 @@ FEAR_WORDS = ("fear", "afraid", "fright", "scared", "terrif", "panic", "petrif",
 PERSON_WORDS = (" man", "woman", " boy", "girl", "child", "person", "people", "face", "couple", "sailor", " he ", " she ", " they ", "family", "soldier", "worker", "mother", "father")
 FEAR_FOCUS = (
     "This is a moment of intense fear: frame it as a close-up of the frightened person's face (head and shoulders fill most of the frame) with a clearly terrified expression - "
-    "wide eyes, raised eyebrows, a tense open mouth, a drop of sweat - and the whole background strongly blurred (very shallow depth of field, soft bokeh) so only the face is sharp. "
-    "Keep the person's exact look."
+    "wide eyes, raised eyebrows, a tense open mouth, a drop of sweat. The background behind the face is painted soft and blurry, simple and darker, so only the face stands out. "
+    "Keep the person's exact look and clothes. Keep the same flat 2D cartoon look as every other picture of the video (clean outlines, flat colours): never a 3D render, never a photo."
 )
+
+
+ANATOMY = (  # said positively: the small picture model follows "exactly two arms" better than "no extra arms"
+    "Every person and character is drawn with correct, complete anatomy: exactly one head, two arms, two hands with five fingers, two legs and two feet, "
+    "each limb clearly attached to its own body at the shoulder or hip, nothing floating or growing out of another body or object. "
+    "Heads and faces are always fully inside the frame; a body is either shown whole or cropped cleanly at the chest or waist, never cut through the head, neck or face, never cut in half by an object. "
+    "Faces have two well-drawn eyes of the same size and shape, level with each other, with round dark pupils looking in the same direction."
+)
+
+
+def shows_people(beat: dict, people: str = "") -> bool:
+    """Whether this picture has people or a character in it (then it gets the anatomy rules)."""
+    return bool(people) or beat.get("bink", "none") != "none" or any(word in f" {beat.get('image_prompt', '').lower()} " for word in PERSON_WORDS)
 
 
 def is_fear_moment(beat: dict, people: str = "") -> bool:
@@ -374,8 +459,18 @@ SHORT_STYLE = STYLE.replace(
 )
 
 
-def build_image_prompt(beat: dict, setting: str, look: str, second: bool = False, people: str = "", visual_bible: str = "", short: bool = False, bink_sheet: bool = False, things: str = "", avoid: str = "", story: str = "") -> str:
-    parts = [SHORT_STYLE if short else STYLE, visual_bible, f"The overall look of the video (not a list of things to put in this picture): {setting}.", f"Scene: {beat['image_prompt']}", people, story,
+PARALLAX_DEPTH = (
+    "Built for a gliding camera with depth: clearly separate foreground, middle ground and background, with a strong main subject in front that is fully inside the frame (no limb or head cut by the edge) "
+    "and a clean, readable outline against what is behind it; keep the far background calmer and lighter in detail than the subject; avoid thick fog, mirrors, water reflections and glass that hide where things are."
+)
+ERA_LOCK = (
+    "Era lock: show only what existed in the era of this scene (people, clothes, tools, buildings, vehicles, light). A scene from the distant past (the first humans, farmers, Stone Age, ancient world) "
+    "has no modern objects at all: no machines, tractors, cars, roads, plastic, glass windows, electric lights, screens or modern clothes. Only a scene that itself describes today is modern."
+)
+
+
+def build_image_prompt(beat: dict, setting: str, look: str, second: bool = False, people: str = "", visual_bible: str = "", short: bool = False, bink_sheet: bool = False, things: str = "", avoid: str = "", story: str = "", parallax: bool = False, style: str = "") -> str:
+    parts = [style or (SHORT_STYLE if short else STYLE), visual_bible, f"The overall look of the video (not a list of things to put in this picture): {setting}.", f"Scene: {beat['image_prompt']}", ERA_LOCK, people, story,
              "Show ONLY the one place this scene describes; never combine a room with outer space or planets unless the scene itself asks for a view through a window."]
     if second:
         parts.append(CLOSE_SHOT)
@@ -400,6 +495,12 @@ def build_image_prompt(beat: dict, setting: str, look: str, second: bool = False
         parts.append(f"The previous version of this picture had these mistakes; make sure none of them appear: {avoid}.")
     parts.append(VARIANTS[beat.get("variant_b" if second else "variant", 0) % len(VARIANTS)])
     parts.append(SINGLE_SCENE)
+    if parallax:
+        parts.append(PARALLAX_DEPTH)
+        if beat.get("layers"):
+            parts.append(f"Compose these planes in the same single frame: {beat['layers']}. Leave extra image area around the action for camera movement.")
+    if shows_people(beat, people):
+        parts.append(ANATOMY)
     return " ".join(part for part in parts if part)
 
 
@@ -415,18 +516,48 @@ def stage_script(project_id: str) -> dict:
     existing = read_script(project_id)
     if existing:
         return existing
-    agent = StoryAgent(config.gemini_api_key, config.gemini_text_model, config.groq_api_key, config.groq_model)
+    agent = StoryAgent(config.gemini_api_key, config.gemini_text_model, config.groq_api_key if config.explainer_script_groq_backup else "", config.groq_model,
+                       backup_models=split_names(config.explainer_script_models))  # only Gemini writes the script: when all are busy the project pauses and tries again (nothing written so far is lost)
     checkpoint_path = project_dir(project_id) / "script_parts.json"
     checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8")) if checkpoint_path.is_file() else {}
+    source = project_dir(project_id) / "script_source.txt"
+    importing = source.is_file()
+    tracker = {**(state.get("script_progress") or {}), "done": len(checkpoint.get("sections", {})), "current": ""}
+    if tracker["done"]:
+        phase, starting = "resume", f"Resuming from {tracker['done']} saved sections."
+    elif importing:
+        phase, starting = "import", "Reading your script. The narration stays as written."
+    elif checkpoint.get("outline"):
+        phase, starting = "resume", "Using the saved story outline."
+    else:
+        phase, starting = "outline", "Building the story outline and opening hook."
+    write_state(project_id, stage="script", progress=2, message=starting, script_progress=tracker, script_event=(phase, starting))
 
     def progress(done: int, total: int, heading: str) -> None:
-        write_state(project_id, stage="script", progress=2 + round(8 * done / max(total, 1)), message=f"Writing the script: section {min(done + 1, total)} of {total} {heading}".strip())
+        if done < tracker["done"]:
+            return  # the writer is loading a section it has already saved
+        tracker.update(total=total, current=heading[:160])
+        action = "Directing" if importing else "Writing"
+        message = (f"{action} section {done + 1} of {total} · {tracker['current']}" if heading else "Assembling the completed sections.")
+        write_state(project_id, stage="script", progress=2 + round(8 * done / max(total, 1)), message=message, script_progress=tracker,
+                    script_event=("section" if heading else "assemble", message))
 
     def save(parts: dict) -> None:
         checkpoint_path.write_text(json.dumps(parts, ensure_ascii=False), encoding="utf-8")
+        sections = parts.get("sections", {})
+        done = len(sections)
+        if done > tracker["done"]:
+            saved = sections.get(str(done), [])
+            beats = saved.get("beats", []) if isinstance(saved, dict) else saved
+            preview = [beat["text"][:240] for beat in beats[:2] if beat.get("text")]
+            tracker.update(done=done, saved_heading=tracker["current"], preview=preview)
+            write_state(project_id, stage="script", script_progress=tracker,
+                        script_event=("saved", f"Saved section {done} · {tracker['saved_heading']}"))
+        elif not done:
+            message = "Imported script setting ready." if importing else "Story outline saved."
+            write_state(project_id, script_event=("import" if importing else "outline", message))
 
-    source = project_dir(project_id) / "script_source.txt"
-    if source.is_file():  # a script that was written outside the studio: its narration is used exactly as it is
+    if importing:
         script = script_import.build(agent, source.read_text(encoding="utf-8"), state["language"], config.explainer_character_name, progress, checkpoint, save, short=is_short(state), no_character=not channels.has_character(state))
     else:
         analysis_path = project_dir(project_id) / "topic_analysis.json"
@@ -437,6 +568,7 @@ def stage_script(project_id: str) -> dict:
     script["second_pictures"] = bool(config.explainer_second_pictures)
     write_script_file(project_id, script)
     checkpoint_path.unlink(missing_ok=True)
+    write_state(project_id, message="Planning sound cues for the script.", script_event=("sound", "Planning sound cues for the script."))
     try:  # which sounds the story needs, so the page can say which files to download before the video is made
         plan_sounds(project_id, script)
     except Exception:
@@ -455,25 +587,31 @@ def plan_sounds(project_id: str, script: dict | None = None, force: bool = False
     return foley.plan_for(folder, flat_beats(script), _quick_providers(get_config()))
 
 
-def stage_cast(project_id: str, script: dict, find: bool = True) -> dict:
-    """The people of the story: listed once (while the script is not approved yet, or when the user asks), then every one gets a character sheet picture.
-    A story without people has an empty cast. A problem with the list never stops the video; a used-up picture quota pauses it like any other picture."""
+def stage_cast(project_id: str, script: dict) -> dict:
+    """List the people of the story for the script review."""
+    config = get_config()
+    if not config.explainer_story_cast or "cast" in script:
+        return script
+    write_state(project_id, stage="script", message="Finding the people of the story", script_event=("cast", "Listing the people in the story."))
+    beats = flat_beats(script)
+    try:
+        found = casting.find_cast(beats, _quick_providers(config))
+    except Exception as exc:
+        if not script.get("written_cast"):
+            write_state(project_id, warnings=[*read_state(project_id).get("warnings", []), f"The people of the story could not be listed ({str(exc)[:100]}). Press 'Find the characters' to try again."])
+            return script
+        found = {"people": [], "lines": {}}
+    script["cast"] = casting.apply_speaker_hints(casting.apply_written_cast(found, script.get("written_cast", []), beats), beats)
+    write_script_file(project_id, script)
+    return script
+
+
+def stage_cast_sheets(project_id: str, script: dict) -> None:
+    """Draw missing character references after the script is approved."""
     config = get_config()
     if not config.explainer_story_cast:
-        return script
+        return
     root = project_dir(project_id)
-    if "cast" not in script and find:
-        write_state(project_id, stage="script", message="Finding the people of the story")
-        beats = flat_beats(script)
-        try:
-            found = casting.find_cast(beats, _quick_providers(config))
-        except Exception as exc:
-            if not script.get("written_cast"):
-                write_state(project_id, warnings=[*read_state(project_id).get("warnings", []), f"The people of the story could not be listed ({str(exc)[:100]}). Press 'Find the characters' to try again."])
-                return script
-            found = {"people": [], "lines": {}}  # the CHARACTERS written in the script are enough
-        script["cast"] = casting.apply_speaker_hints(casting.apply_written_cast(found, script.get("written_cast", []), beats), beats)
-        write_script_file(project_id, script)
     people = (script.get("cast") or {}).get("people", [])
     missing = [person for person in people if not casting.sheet_path(root, person).is_file()]
     if missing:
@@ -481,14 +619,13 @@ def stage_cast(project_id: str, script: dict, find: bool = True) -> dict:
         model = (config.cloudflare_sheet_model or config.cloudflare_image_model) if big else config.cloudflare_image_model
         client = CloudflareImages(config.cloudflare_account_id, config.cloudflare_api_token, model, *casting.SHEET_SIZE)
         for person in missing:
-            write_state(project_id, stage="script", message=f"Drawing the character sheet of {person['name']}")
+            write_state(project_id, stage="images", message=f"Drawing the character sheet of {person['name']}")
             try:
                 client.generate(casting.sheet_prompt(person), casting.sheet_path(root, person), None)
             except ImageQuotaExhausted:
                 raise Paused("Cloudflare's free daily limit for pictures is used up, so the character sheets are not drawn yet. Continues by itself after the reset (05:30 India time).", next_midnight_utc())
             except ImageFlagged:
                 write_state(project_id, warnings=[*read_state(project_id).get("warnings", []), f"The character sheet of {person['name']} was blocked by the picture filter. Change the look text and make it again."])
-    return script
 
 
 def stage_continuity(project_id: str, script: dict, force: bool = False) -> dict:
@@ -500,7 +637,8 @@ def stage_continuity(project_id: str, script: dict, force: bool = False) -> dict
     beats = flat_beats(script)
     if (script.get("continuity") and not force) or not continuity.needed(script, beats):
         return script
-    write_state(project_id, message="Working out the story continuity (who is where, in what state, with what feeling)")
+    write_state(project_id, message="Working out the story continuity (who is where, in what state, with what feeling)",
+                script_event=("continuity", "Checking how characters, settings and story details carry across scenes."))
     host = config.explainer_character_name if channels.has_character(state_or_empty(project_id)) else ""
     try:
         script["continuity"] = continuity.build(script, beats, _quick_providers(config), host, config.explainer_character_look)
@@ -527,9 +665,9 @@ def stage_preproduction(project_id: str, script: dict, force: bool = False) -> d
     """The publication-quality script score and one visual bible are ready before any expensive pictures are made."""
     root = project_dir(project_id)
     providers = _quick_providers(get_config())
-    write_state(project_id, stage="script", message="Running the showrunner quality review")
+    write_state(project_id, stage="script", message="Running the showrunner quality review", script_event=("quality", "Reviewing the script for story quality."))
     report = production_quality.review(root, script, providers, force=force)
-    write_state(project_id, stage="script", message="Building the visual bible")
+    write_state(project_id, stage="script", message="Building the visual bible", script_event=("visuals", "Planning a consistent visual style for the story."))
     production_quality.visual_bible(script, providers)
     write_script_file(project_id, script)
     write_state(project_id, quality_score=report.get("score"), quality_passed=report.get("passed", False))
@@ -631,6 +769,29 @@ def stock_info(project_id: str, number: int) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def check_gemini_key(config) -> str:
+    """The Gemini key the picture checks may use: empty (Groq checks alone) unless EXPLAINER_CHECK_USE_GEMINI is on."""
+    return config.gemini_api_key if config.explainer_check_use_gemini else ""
+
+
+def collage_asker():
+    """A function that asks Gemini whether a picture is a collage of several pictures (the small Groq checker cannot see that), or None without a Gemini key or when it is switched off."""
+    config = get_config()
+    if not (config.explainer_collage_check and config.gemini_api_key):
+        return None
+    models = config.explainer_check_models or config.explainer_check_model or config.gemini_text_model
+    return lambda picture: picture_check.ask_collage(picture, config.gemini_api_key, models)
+
+
+def sheet_namer():
+    """The free vision model that names the drawings of a character sheet once (which face, which pose), or None without a key."""
+    config = get_config()
+    if not (check_gemini_key(config) or config.groq_api_key):
+        return None
+    models = config.explainer_check_models or config.explainer_check_model or config.gemini_text_model
+    return lambda picture, prompt: picture_check.ask_vision(picture, prompt, check_gemini_key(config), models, config.groq_api_key, config.explainer_check_groq_model)
+
+
 def _quick_providers(config) -> Providers:
     """For one-line helper questions: Groq answers in a second or two; Gemini is used only when there is no Groq key (it can take minutes when it is busy)."""
     return Providers("", "", "" if config.groq_api_key else config.gemini_api_key, config.gemini_text_model, config.groq_api_key, config.groq_model)
@@ -649,7 +810,7 @@ def alternative_queries(query: str, kind: str) -> list[str]:
     try:
         providers = _quick_providers(config)
         from .llm import ask_json
-        raw = ask_json(providers, f"A stock {kind} search for \"{query}\" found nothing on a free site (Pixabay, Wikimedia). Give 4 other searches of 1 to 3 very common English words that would find a similar, visually fitting {kind} "
+        raw = ask_json(providers, f"A stock {kind} search for \"{query}\" found nothing. Give 4 other searches of 1 to 3 very common English words that would find a similar, visually fitting {kind} "
                        "(synonyms, a more general scene, simpler words, no brand names, no people's names).", query, Other.model_json_schema())
         found = [re.sub(r"[^\w\s]", " ", item).strip().lower() for item in Other.model_validate_json(raw).queries]
     except Exception:
@@ -710,20 +871,34 @@ def _fetch_real(project_id: str, number: int, query: str, diagram: bool, pick: i
     folder = stock_dir(project_id)
     folder.mkdir(exist_ok=True)
     problem = ""
-    for index, words in enumerate([query, *([] if not query else alternative_queries(query, "diagram" if diagram else "video clip"))]):
+    if not (config.explainer_reference_images if diagram else config.explainer_stock_video and config.stock_clips_configured):
+        return None, query, "this kind of real picture is switched off or no eligible source is configured"
+    def queries():
+        yield query
+        if query:
+            yield from (words for words in dict.fromkeys(alternative_queries(query, "diagram" if diagram else "video clip"))
+                        if words.casefold() != query.casefold())
+
+    for words in queries():
         try:
-            if diagram and config.explainer_reference_images:
-                info = reference_image.fetch(words, folder / f"beat_{number:03d}.jpg", config.ffmpeg_executable, skip=pick, pixabay_key=config.pixabay_api_key)
-            elif not diagram and config.pixabay_api_key and config.explainer_stock_video:
-                info = stock_video.fetch(config.pixabay_api_key, words, folder / f"beat_{number:03d}.mp4", 6.5, config.ffmpeg_executable, skip=pick)
+            if diagram:
+                info = reference_image.fetch(words, folder / f"beat_{number:03d}.jpg", config.ffmpeg_executable, skip=pick,
+                                             pixabay_key=config.pixabay_api_key.strip(), licenses=config.media_licenses,
+                                             wikimedia=config.wikimedia_enabled, openverse=config.openverse_enabled)
             else:
-                return None, query, "this kind of real picture is switched off or its key is missing in .env"
+                info = _fetch_stock_clip(config, words, folder / f"beat_{number:03d}.mp4", pick)
         except Exception as exc:  # no network, a site that is down: the next search words (and the next site) get their turn
             problem = str(exc)[:80]
             continue
         if info:
             return info, words, ""
     return None, query, problem or "nothing fitting was found"
+
+
+def _fetch_stock_clip(config, query: str, destination: Path, pick: int = 0) -> dict | None:
+    return stock_video.fetch(config.pixabay_api_key.strip() if "pixabay" in config.media_licenses else "",
+                             query, destination, 6.5, config.ffmpeg_executable, skip=pick,
+                             coverr_key=config.coverr_api_key.strip() if "coverr" in config.media_licenses else "")
 
 
 def stage_stock(project_id: str, script: dict) -> dict:
@@ -964,6 +1139,9 @@ def check_items(project_id: str, script: dict) -> list:
         for person in shown:
             if casting.sheet_path(root, person).is_file():
                 references.append(picture_check.Reference(person["name"], casting.sheet_path(root, person)))
+        extra += visual_themes.check_text(project_theme(read_state(project_id)))
+        if layer_view(project_id, beat["number"]):
+            extra += picture_check.LAYERED_NOTE  # made in layers: the strict check also looks for pasted-looking cut-outs
         extra += continuity.check_part(script, beat["number"], [person["name"] for person in shown] + ([config.explainer_character_name] if beat.get("bink", "none") != "none" else []))
         for item in subjects.objects_in_picture(script, beat):
             if subjects.sheet_path(root, item).is_file():
@@ -986,7 +1164,9 @@ def check_real(project_id: str, script: dict) -> list[int]:
         clip = stock_file(project_id, beat["number"])
         if clip is None or f"real_{clip.name}" in data["results"]:
             continue
-        problem = picture_check.judge_real(clip, f"{beat.get('stock_query', '')}: {beat['image_prompt']}", root, config.ffmpeg_executable, config.gemini_api_key,
+        if (stock_info(project_id, beat["number"]) or {}).get("source") == "coverr":
+            continue  # Keep Coverr downloads local; the existing studio preview is the review step.
+        problem = picture_check.judge_real(clip, f"{beat.get('stock_query', '')}: {beat['image_prompt']}", root, config.ffmpeg_executable, check_gemini_key(config),
                                            config.explainer_check_model or config.explainer_check_models or config.gemini_text_model, config.groq_api_key, config.explainer_check_groq_model)
         data["results"][f"real_{clip.name}"] = problem
         picture_check._write(root, data)
@@ -994,6 +1174,75 @@ def check_real(project_id: str, script: dict) -> list[int]:
             stock_to_picture(project_id, beat["number"])
             changed.append(beat["number"])
     return changed
+
+
+# ---------------------------------------------------------------- scenes made in separate layers (Bink channel)
+def layered_scenes(project_id: str) -> bool:
+    """Whether this video's pictures are made layer by layer (background / figure / near layer): the project's own choice, else the Bink channel (not Bink AI)."""
+    state = state_or_empty(project_id)
+    own = state.get("layered_scenes")
+    return bool(own) if own is not None else bool(get_config().explainer_layered_scenes and channels.channel_of(state) == "bink")
+
+
+class _ReferenceFigure:
+    """Draws the figure of a scene alone with the character's reference pictures (Bink's pose, the story's cast sheets): same interface as layer_studio.Schnell."""
+
+    def __init__(self, client: CloudflareImages, references: list[Path], folder: Path, tag: str) -> None:
+        self.client, self.references, self.folder, self.tag = client, references, folder, tag
+
+    def square(self, prompt: str, seed: int | None = None):
+        import cv2
+
+        tmp = self.folder / f"_figure_{self.tag}.jpg"
+        try:
+            self.client.generate(prompt + " The figure looks exactly like the character in input image 0.", tmp, self.references[0], *([self.references[1:]] if len(self.references) > 1 else []))
+            picture = cv2.imread(str(tmp), cv2.IMREAD_COLOR)
+        finally:
+            tmp.unlink(missing_ok=True)
+        if picture is None:
+            raise RuntimeError("the figure picture could not be read")
+        return picture
+
+
+def layer_look(look_style: str) -> str:
+    """The style text of a look without its 'wide composition / one picture' tail (a figure alone on white and a layer are not wide scenes)."""
+    return look_style.split(" Every picture")[0].strip() or look_style
+
+
+def make_layered_picture(project_id: str, root: Path, slot: int, beat: dict, look_style: str, short: bool, schnell, figure_client, with_host: bool, has_cast: bool) -> None:
+    """One scene in separate layers: plates under parallax/<picture>/ and the composite as the picture itself. May raise ImageQuotaExhausted / ImageFlagged like any picture."""
+    config = get_config()
+    look = layer_look(look_style)
+    width, height = (1080, 1920) if short else (1920, 1080)
+    plan = layer_studio.decompose(_quick_providers(config), beat, look)
+    first = plan.figures[0] if plan.figures else None
+    if with_host:  # Bink is the first figure (the one drawn with his reference picture), in the place the planner gave to its main figure
+        host = layer_studio.Figure(what=f"{config.explainer_character_name}, {config.explainer_character_look}", side=first.side if first else "center", size=first.size if first else 0.6, depth=first.depth if first else 0.48)
+        replaces = first is not None and config.explainer_character_name.lower() in first.what.lower()
+        plan.figures = [host, *plan.figures[1 if replaces else 0:]][:layer_studio.MAX_FIGURES]
+    elif has_cast and not plan.figures:
+        plan.figures = [layer_studio.Figure(what=str(beat.get("image_prompt", ""))[:300])]
+    try:
+        layer_studio.make_scene(root, slot, plan, look, schnell, width, height, subject_client=figure_client)
+    except ImageFlagged:
+        if not plan.figures:
+            raise
+        plan.figures = []  # the filter dislikes a figure: the place alone is made (never a look-alike)
+        layer_studio.make_scene(root, slot, plan, look, schnell, width, height)
+
+
+def layer_view(project_id: str, number: int) -> list[dict]:
+    """The separate layers of a beat's picture, far to near: [{'id', 'name', 'depth', 'version'}] (empty when it was not made in layers), for the scene inspector."""
+    from . import parallax_plan
+
+    image = project_dir(project_id) / "images" / image_name(number)
+    folder = image.parent.parent / "parallax" / image.stem
+    return [{"id": Path(row["file"]).stem, "name": row["name"], "depth": row["depth"], "version": int((folder / row["file"]).stat().st_mtime)} for row in parallax_plan.plate_manifest(image)]
+
+
+def drop_plates(root: Path, name: str) -> None:
+    """The layers of a picture that is replaced or removed (they would not fit the new picture)."""
+    shutil.rmtree(root / "parallax" / Path(name).stem, ignore_errors=True)
 
 
 def stage_images(project_id: str, script: dict) -> None:
@@ -1010,7 +1259,8 @@ def stage_images(project_id: str, script: dict) -> None:
         reference = None
     reference_picture = reference
     short = is_short(state_or_empty(project_id))
-    width, height = frame_size(state_or_empty(project_id))
+    look_style = visual_themes.style_text(project_theme(state_or_empty(project_id)), short)  # the look the owner chose for this video ('' = the old default style)
+    width, height = generation_size(state_or_empty(project_id))
     client = CloudflareImages(config.cloudflare_account_id, config.cloudflare_api_token, config.cloudflare_image_model, width, height)
     strict = bool(state_or_empty(project_id).get("strict_pictures"))  # projects made since the strict picture check: BINK's model sheet, object sheets, mistakes to avoid
     bink_sheet = None  # (his model sheet is only for people to look at: a picture model would copy all its drawings into the scene)
@@ -1021,6 +1271,11 @@ def stage_images(project_id: str, script: dict) -> None:
     if strict:
         stage_objects(project_id, script)
     avoid = picture_check.last_problems(root)  # what was wrong with the last version of a picture (your Fix note, or an older check): the new one avoids it
+    layered = layered_scenes(project_id)
+    schnell = layer_studio.Schnell(config.cloudflare_account_id, config.cloudflare_api_token) if layered else None
+    namer = sheet_namer()
+    for person in (script.get("cast") or {}).get("people", []):  # every sheet's drawings are cut and named once, before the pictures need them
+        casting.sheet_parts(root, person, namer)
     slots = picture_slots(script, beats)
     todo = [(slot, beat) for slot, beat in slots if not (folder / image_name(slot)).is_file()]
     total = len(slots)
@@ -1034,8 +1289,11 @@ def stage_images(project_id: str, script: dict) -> None:
         if quota.is_set():
             return
         second = slot >= SECOND
-        people = casting.people_in_picture(script, beat)  # the story's people this picture shows: ONE front view of each is sent as a reference (a whole sheet would be copied)
-        sheets = [ref for ref in (casting.reference_of(root, person) for person in people) if ref]
+        people = casting.people_in_picture(script, beat)  # the story's people this picture shows: ONE drawing of each is sent as a reference (a whole sheet would be copied)
+        close_up = is_fear_moment(beat, "x" if people else "") or bool(re.search(r"close[- ]?up|closeup|face fills|portrait", beat.get("image_prompt", ""), re.I))
+        sheets = [ref for ref in (casting.pick_reference(root, person, continuity.face_of(script, beat["number"], person["name"]) or beat.get("delivery", ""),
+                                                         continuity.body_of(script, beat["number"], person["name"]) or beat.get("image_prompt", ""), close_up, namer)
+                                  for person in people) if ref]  # the drawing of the sheet this moment needs: the frightened face, the kneeling body, else the front view
         people_text = casting.prompt_part(people, bool(sheets))
         with_host = beat["bink"] != "none"
         story = continuity.prompt_part(script, beat["number"], [person["name"] for person in people] + ([config.explainer_character_name] if with_host else []))
@@ -1045,8 +1303,13 @@ def stage_images(project_id: str, script: dict) -> None:
         pose = (bink_pose(beat["bink"], host_face or beat.get("delivery", ""), beat.get("image_prompt", "")) if strict else None) or reference_picture  # his pose picture with the feeling of this moment
         bink_refs = [pose] if beat["bink"] != "none" and pose else []  # ONE picture of him, in the pose this scene needs (the model copies what it is given)
         sheets = (sheets + thing_sheets)[:max(0, 4 - len(bink_refs) - second)]  # four references at most, counting BINK's and the wide picture of a close shot
+        if layered and not second:  # Bink channel: the scene in separate layers (the figure with its reference pictures, the place alone)
+            refs_for_figure = [*bink_refs, *sheets]
+            make_layered_picture(project_id, root, slot, beat, look_style, short, schnell,
+                                 _ReferenceFigure(client, refs_for_figure, folder, str(slot)) if refs_for_figure else None, with_host, bool(people))
+            return
         prompt = build_image_prompt(beat, script["setting"], config.explainer_character_look, second, people_text, production_quality.bible_prompt(script), short,
-                                    bink_sheet=bool(bink_sheet), things=subjects.prompt_part(things, bool(thing_sheets)), avoid=avoid.get(image_name(slot), ""), story=story)
+                                    bink_sheet=bool(bink_sheet), things=subjects.prompt_part(things, bool(thing_sheets)), avoid=avoid.get(image_name(slot), ""), story=story, parallax=not second and wants_depth(project_id, beat, script["setting"]), style=look_style)
         target = folder / image_name(slot)
         with_bink = beat["bink"] != "none"
         master = folder / image_name(beat["number"])
@@ -1063,7 +1326,7 @@ def stage_images(project_id: str, script: dict) -> None:
                 raise
             # the filter dislikes this picture with the character: make the scene without him (never a look-alike, which would not match the other pictures)
             fallback_prompt = build_image_prompt({**beat, "bink": "none"}, script["setting"], config.explainer_character_look, second, people_text, production_quality.bible_prompt(script), short,
-                                                 story=continuity.prompt_part(script, beat["number"], [person["name"] for person in people]))
+                                                 story=continuity.prompt_part(script, beat["number"], [person["name"] for person in people]), parallax=not second and wants_depth(project_id, beat, script["setting"]), style=look_style)
             if second and master.is_file():
                 client.generate(fallback_prompt + " Keep the same scene continuity as input image 0.", target, master, sheets)
             else:
@@ -1107,6 +1370,7 @@ def stage_images(project_id: str, script: dict) -> None:
             if not neighbours:
                 raise RuntimeError("Cloudflare's safety filter blocked every picture; try a different topic")
             shutil.copyfile(folder / image_name(neighbours[0]), folder / image_name(number))
+            drop_plates(root, image_name(number))
         write_state(project_id, warnings=[f"Picture {beat_of(n)}{' (close shot)' if n >= SECOND else ''} was blocked by Cloudflare's safety filter, so a picture next to it is used. Change that beat's picture text to make a new one." for n in numbers])
 
 
@@ -1114,7 +1378,7 @@ def stage_check(project_id: str, script: dict) -> None:
     """Gemini looks at the cartoon pictures that were not checked yet. A clearly broken one is made again once (a different look); one that is still broken stays flagged on the page.
     The checker never blocks the video: if Gemini is busy or has no quota, the pictures are simply not checked this time."""
     config = get_config()
-    if not (config.explainer_picture_check and (config.gemini_api_key or config.groq_api_key)):
+    if not (config.explainer_picture_check and (check_gemini_key(config) or config.groq_api_key)):
         return
     if state_or_empty(project_id).get("strict_pictures"):
         return strict_check(project_id, script)
@@ -1125,7 +1389,7 @@ def stage_check(project_id: str, script: dict) -> None:
     for round_number in range(2):
         write_state(project_id, stage="images", message="Checking the pictures for glitches" + (" (again)" if round_number else ""))
         try:
-            redo, flagged = picture_check.review(root, names, config.ffmpeg_executable, Path(config.fonts_dir), config.gemini_api_key, config.explainer_check_model or config.gemini_text_model,
+            redo, flagged = picture_check.review(root, names, config.ffmpeg_executable, Path(config.fonts_dir), check_gemini_key(config), config.explainer_check_model or config.gemini_text_model,
                                                  config.groq_api_key, config.explainer_check_groq_model, expected)
         except Exception as exc:  # the checker must never stop a video
             write_state(project_id, warnings=[*read_state(project_id).get("warnings", []), f"The picture check was skipped ({str(exc)[:80]})."])
@@ -1154,7 +1418,7 @@ def strict_check(project_id: str, script: dict) -> None:
     config = get_config()
     root = project_dir(project_id)
     model = config.explainer_check_model or config.explainer_check_models or config.gemini_text_model  # one model, or a comma list of them (tried in order)
-    unfinished = Paused("The picture checkers (Gemini and Groq) are busy right now, so not every picture is checked yet. The check goes on by itself in about 30 minutes "
+    unfinished = Paused("The picture checker (Groq) is busy right now, so not every picture is checked yet. The check goes on by itself in about 30 minutes "
                         "from the same beat; nothing is lost.", datetime.now(timezone.utc) + timedelta(minutes=30))
     try:
         changed = check_real(project_id, script)
@@ -1194,7 +1458,8 @@ def strict_check(project_id: str, script: dict) -> None:
                 stage_images(project_id, script)  # only the removed pictures are missing
             done = sum(all(name in results for name in other.names) for other in items)
             write_state(project_id, stage="images", message=f"Checking beats {numbers[0]}-{numbers[-1]}{' again (after remaking)' if attempt else ''} - {done} of {len(items)} beats done")
-            redo, flagged, finished = picture_check.review_strict(root, pending, config.ffmpeg_executable, Path(config.fonts_dir), config.gemini_api_key, model,
+            picture_check.COLLAGE_ASKER = collage_asker()
+            redo, flagged, finished = picture_check.review_strict(root, pending, config.ffmpeg_executable, Path(config.fonts_dir), check_gemini_key(config), model,
                                                                   config.groq_api_key, config.explainer_check_groq_model, config.explainer_check_retries, None, remove, CHECK_WORKERS)
             flagged_all += flagged
             if not finished:
@@ -1242,7 +1507,7 @@ def stage_voice(project_id: str, script: dict) -> dict:
     strong = emotion and int(state.get("emotion_style") or 1) >= 2
     studio = with_emotion(voice_studio(), strong) if emotion else voice_studio()
     directions = emotion_directions(beats, strong) if emotion else []
-    people = (script.get("cast") or {}).get("people", []) if config.explainer_story_cast else []
+    people = (script.get("cast") or {}).get("people", []) if config.explainer_story_cast and not config.explainer_single_voice else []  # one signature voice: no separate character voices
     speakers = (script.get("cast") or {}).get("lines", {}) if people else {}
     if people:  # every character speaks their quoted lines in a voice of their own
         voices, genders = casting.voice_for(people, config.explainer_narrator_voice, split_names(config.character_voices_male), split_names(config.character_voices_female))
@@ -1278,7 +1543,7 @@ def stage_voice(project_id: str, script: dict) -> dict:
     return timeline
 
 
-SHOT_SECONDS = 3.4  # a long video cuts about every 3-4 s: a cut is a new look at the same picture, so no extra pictures are needed
+SHOT_SECONDS = 3.4  # moving stock footage may advance every 3-4 s; a still picture stays one continuous animated shot
 MIN_SHOT = 2.2
 LOOKS = ((1.0, 0.5, 0.5), (1.45, 0.34, 0.42), (1.3, 0.68, 0.55), (1.6, 0.5, 0.35))  # (zoom, focus x, focus y): wide, close left, close right, detail
 
@@ -1292,7 +1557,13 @@ def _folder_has_character(folder: Path) -> bool:
 
 
 def make_shots(beats: list[dict], timeline: dict, folder: Path, second: bool = True) -> list[Shot]:
-    """Cut every beat into 3-4 second shots. With second=True a beat with a second picture alternates the wide and the close picture; otherwise the later shots look closer at the same picture."""
+    """Build the visual timeline without showing the same still twice.
+
+    Moving stock can advance through several portions of its clip. A still image,
+    however, remains one continuous animated shot for the whole narration beat.
+    When a genuinely separate close picture exists, the wide and close pictures
+    are each used once instead of alternating back to an image already shown.
+    """
     shots: list[Shot] = []
     for beat in beats:
         span = timeline["beats"][beat["number"]]
@@ -1316,14 +1587,14 @@ def make_shots(beats: list[dict], timeline: dict, folder: Path, second: bool = T
             continue
         wide, close = folder / image_name(beat["number"]), folder / image_name(beat["number"] + SECOND)
         has_close = second and close.is_file()
+        parts = 2 if has_close and duration >= 2 * MIN_SHOT else 1
         for part in range(parts):
             start = span["start"] + duration * part / parts
             end = span["start"] + duration * (part + 1) / parts
             image = close if has_close and part % 2 == 1 else wide
-            if has_close:  # a different picture is already a new look: only a repeated picture is cropped closer
-                zoom, focus_x, focus_y = LOOKS[0] if part < 2 else LOOKS[part % 2 + 1]
-            else:
-                zoom, focus_x, focus_y = LOOKS[part]
+            # Each still is already animated for its full screen time. Reframing
+            # the same file as another cut reads as an accidental duplicate.
+            zoom, focus_x, focus_y = LOOKS[0]
             words = [word for word in span.get("words", []) if start <= word["start"] < end or (part == parts - 1 and word["start"] >= end)]
             shots.append(Shot(
                 number=len(shots) + 1, image=image, start=start, duration=end - start, punch_in=part > 0, words=words,
@@ -1332,21 +1603,125 @@ def make_shots(beats: list[dict], timeline: dict, folder: Path, second: bool = T
     return shots
 
 
-def caption_spelling(root: Path, beats: list[dict], timeline: dict) -> dict[int, list[str]]:
-    """Hinglish captions are written in Roman letters (cached in captions.json). Empty when the model cannot be reached: the editor then uses its own spelling rules."""
-    config = get_config()
-    if config.explainer_language != "hi":
-        return {}
-    spoken = {beat["number"]: (beat["text"], [word["text"] for word in timeline["beats"][beat["number"]]["words"]]) for beat in beats if timeline["beats"].get(beat["number"], {}).get("words")}
+def parallax_enabled(project_id: str) -> bool:
+    """Whether this video's pictures get the parallax camera: the project's own choice, else the studio setting (EXPLAINER_PARALLAX)."""
+    value = state_or_empty(project_id).get("parallax")
+    return bool(get_config().explainer_parallax if value is None else value)
+
+
+def wants_depth(project_id: str, beat: dict, setting: str = "") -> bool:
+    """Whether this beat's picture is drawn in clear depth layers: only where the depth camera may be used."""
+    if not parallax_enabled(project_id):
+        return False
+    from . import parallax_plan
+
+    return parallax_plan.is_candidate({**beat, "flat_style": parallax_plan.flat_style(setting)}, parallax_mode(project_id))
+
+
+# ---------------------------------------------------------------- the picture look (10 options, one is chosen per video)
+_theme_lock = threading.Lock()
+
+
+def project_theme(state: dict) -> str:
+    """The picture look of a project: the owner's own choice, else the default of its channel (Bink: anime, Bink AI: clay)."""
+    own = (state or {}).get("theme", "")
+    return own if visual_themes.get(own) else channels.default_theme(channels.channel_of(state), get_config())
+
+
+def theme_previews_dir(project_id: str) -> Path:
+    return project_dir(project_id) / "themes"
+
+
+def themes_view(project_id: str) -> dict:
+    state = state_or_empty(project_id)
+    folder = theme_previews_dir(project_id)
+    return {"selected": project_theme(state), "default": channels.default_theme(channels.channel_of(state), get_config()), "own_choice": bool(state.get("theme")), "busy": bool(state.get("theme_previews_busy")), "error": state.get("theme_previews_error", ""),
+            "themes": [{"id": t["id"], "name": t["name"], "summary": t["summary"], "with_bink": t["with_bink"], "preview": (folder / f"{t['id']}.jpg").is_file()} for t in visual_themes.THEMES]}
+
+
+def set_theme(project_id: str, theme: str) -> dict:
+    if not visual_themes.get(theme):
+        raise ValueError("Unknown look")
+    write_state(project_id, theme=theme)
+    return themes_view(project_id)
+
+
+def _sample_beat(script: dict) -> dict:
+    """A scene that shows a place and shows what a look can do: the first picture beat that is not a close-up, a stock clip or the host."""
+    beats = flat_beats(script)
+    for beat in beats[1:] + beats[:1]:
+        text = beat.get("image_prompt", "")
+        if beat.get("media") not in STOCK_KINDS and not re.search(r"close[- ]?up|macro|hands?\b|face", text, re.I):
+            return {**beat, "bink": "none"}
+    return {**beats[0], "bink": "none"}
+
+
+def make_theme_previews(project_id: str) -> None:
+    """One sample picture (the same scene) in each of the 10 looks, so the owner can choose. Costs 10 pictures of the daily free quota; a preview that exists is kept."""
+    if not _theme_lock.acquire(blocking=False):
+        return
     try:
-        romans = build_captions(
-            root, spoken, Providers(config.openai_api_key, config.caption_model, config.gemini_api_key, config.gemini_text_model, config.groq_api_key, config.groq_model),
-            (config.explainer_character_name,),
-        )
-    except Exception:
+        config = get_config()
+        script = read_script(project_id)
+        if script is None:
+            raise FileNotFoundError("The script is not written yet")
+        state = state_or_empty(project_id)
+        short = is_short(state)
+        folder = theme_previews_dir(project_id)
+        folder.mkdir(exist_ok=True)
+        width, height = generation_size(state)
+        client = CloudflareImages(config.cloudflare_account_id, config.cloudflare_api_token, config.cloudflare_image_model, width, height)
+        beat = _sample_beat(script)
+        write_state(project_id, theme_previews_busy=True, theme_previews_error="")
+        for theme in visual_themes.THEMES:
+            target = folder / f"{theme['id']}.jpg"
+            if target.is_file():
+                continue
+            prompt = build_image_prompt(beat, script["setting"], config.explainer_character_look, style=visual_themes.style_text(theme["id"], short))
+            try:
+                client.generate(prompt, target)
+            except ImageQuotaExhausted:
+                write_state(project_id, theme_previews_error="The free daily picture limit is used up. The rest can be made after the reset (05:30 India time).")
+                break
+            except ImageFlagged:
+                continue
+    except Exception as exc:  # a preview problem never stops anything else
+        write_state(project_id, theme_previews_error=str(exc)[:200])
+    finally:
+        write_state(project_id, theme_previews_busy=False)
+        _theme_lock.release()
+
+
+def start_theme_previews(project_id: str) -> None:
+    threading.Thread(target=make_theme_previews, args=(project_id,), daemon=True).start()
+
+
+def parallax_mode(project_id: str) -> str:
+    """Depth is selective: normal motion stays primary and only suitable scenes get parallax.
+
+    Older projects may still contain ``parallax_mode: all``. Treat that value as
+    Auto so a legacy setting can never put depth motion on every picture again.
+    """
+    return "auto"
+
+
+def apply_depth(project_id: str, script: dict, beats: list[dict], shots: list, vertical: bool | None = None) -> dict:
+    """Choose the pictures that get the parallax camera (and a different move for each) and switch it on for their shots."""
+    if not parallax_enabled(project_id):
+        if state_or_empty(project_id).get("parallax_summary"):
+            write_state(project_id, parallax_summary="Depth camera off")
         return {}
-    capital = config.explainer_character_name.lower()
-    return {number: [config.explainer_character_name if word.lower() == capital else word for word in words] for number, words in romans.items()}
+    from . import parallax_plan
+
+    write_state(project_id, message="Choosing the pictures that get depth")
+    short = state_or_empty(project_id).get("format") == "short" if vertical is None else vertical
+    config = get_config()
+    mode = parallax_mode(project_id)
+    depth_beats = [{**beat, "flat_style": True} for beat in beats] if parallax_plan.flat_style(script.get("setting", "")) else beats
+    decisions = parallax_plan.direct(shots, depth_beats, mode=mode, share=config.explainer_parallax_share,
+                                     strength=config.explainer_parallax_strength, vertical=short)
+    write_state(project_id, parallax_summary=f"{len(decisions)} of {len(beats)} scenes planned for depth ({mode} mode)" if decisions else "No scene selected for depth")
+    return decisions
 
 
 def stage_render(project_id: str, script: dict, timeline: dict) -> tuple[Path, float]:
@@ -1357,6 +1732,7 @@ def stage_render(project_id: str, script: dict, timeline: dict) -> tuple[Path, f
     write_state(project_id, stage="editing", progress=80, message="Directing camera movement, transitions and cinematic treatment")
     edit_plan = editing_director.load_or_create(root, beats, timeline)
     editing_director.apply(shots, edit_plan)
+    depth_plan = apply_depth(project_id, script, beats, shots)
     write_state(project_id, editing_summary=edit_plan["summary"])
     write_state(project_id, stage="sound", progress=81, message="Composing the music and sound effects")
     mood = script.get("mood") or config.explainer_music
@@ -1392,17 +1768,18 @@ def stage_render(project_id: str, script: dict, timeline: dict) -> tuple[Path, f
         mood=mood, accent=ACCENTS.get(mood, "chime"), work_dir=sfx, seed=zlib.crc32(project_id.encode()),
     )
     (root / "audio" / "music_used.json").write_text(json.dumps(getattr(designer, "last_tracks", []), ensure_ascii=False), encoding="utf-8")
-    if config.explainer_captions:
-        write_state(project_id, stage="sound", progress=84, message="Writing the captions")
-        romans = caption_spelling(root, beats, timeline)
-        for shot in shots:
-            numbers = {word["start"]: i for i, word in enumerate(timeline["beats"][shot.beat]["words"])}
-            shot.words = [{**word, "roman": romans[shot.beat][numbers[word["start"]]]} if shot.beat in romans and word["start"] in numbers and numbers[word["start"]] < len(romans[shot.beat]) else word for word in shot.words]
     write_state(project_id, stage="rendering", progress=86, message=f"Rendering {len(shots)} shots into the final video")
     editor = VideoEditor(config.ffmpeg_executable, config.ffprobe_executable, Path(config.fonts_dir))
-    if is_short(state_or_empty(project_id)):  # a Short: vertical, only the word-by-word subtitles on the picture (no title written over the video)
-        return editor.render(title="", shots=shots, audio=audio, resolution=config.short_resolution, project_root=root, overlay=True)
-    return editor.render(title="", shots=shots, audio=audio, resolution=config.explainer_resolution, project_root=root, overlay=config.explainer_captions)
+    resolution = config.short_resolution if is_short(state_or_empty(project_id)) else config.explainer_resolution
+    result = editor.render(title="", shots=shots, audio=audio, resolution=resolution, project_root=root)
+    if depth_plan:
+        layered = len({shot.beat for shot in shots if shot.parallax_rendered})
+        fallback = len(depth_plan) - layered
+        summary = f"{layered} of {len(beats)} scenes rendered with depth ({parallax_mode(project_id)} mode)"
+        if fallback:
+            summary += f"; {fallback} fell back to 2D motion"
+        write_state(project_id, parallax_summary=summary)
+    return result
 
 
 def clock(seconds: float) -> str:
@@ -1447,15 +1824,19 @@ def stage_package(project_id: str, script: dict, timeline: dict, *, reuse_text: 
     meta: LongMetadata | None = None
     if not (reuse_text and metadata_path(root).is_file()):
         write_state(project_id, stage="package", progress=94)
-        kit_note(project_id, "Researching what works on YouTube for this topic")
-        try:
-            data = research(config.youtube_api_key, script, read_state(project_id).get("topic", ""))
-        except Exception as exc:
-            data = {"seeds": [], "suggestions": [], "videos": [], "common_tags": [], "error": f"The research could not be done: {str(exc)[:140]}"}
-        (root / "research.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        if data["error"]:
-            warnings.append(str(data["error"]))
-        kit_note(project_id, "Writing titles, description, tags and thumbnail prompts", 96)
+        data = {"seeds": [], "suggestions": [], "videos": [], "common_tags": [], "error": ""}
+        if script.get("publish_package"):
+            kit_note(project_id, "Preparing the publishing copy supplied with the script", 96)
+        else:
+            kit_note(project_id, "Researching what works on YouTube for this topic")
+            try:
+                data = research(config.youtube_api_key, script, read_state(project_id).get("topic", ""))
+            except Exception as exc:
+                data["error"] = f"The research could not be done: {str(exc)[:140]}"
+            (root / "research.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            if data["error"]:
+                warnings.append(str(data["error"]))
+            kit_note(project_id, "Writing titles, description, tags and thumbnail prompts", 96)
         try:
             short = is_short(state_or_empty(project_id))
             meta = build_metadata(script, brief(data), config.explainer_language, config.explainer_character_name, "" if short else chapters(script, timeline), data, short=short, no_character=not channels.has_character(state_or_empty(project_id)))
@@ -1474,10 +1855,25 @@ def stage_package(project_id: str, script: dict, timeline: dict, *, reuse_text: 
     if meta is not None:
         library = _bink_library()
         prompts: list[str] = []
+        def shown(path: Path) -> str:  # the file as the user finds it in the studio folder
+            try:
+                return path.resolve().relative_to(REPOSITORY_ROOT.resolve()).as_posix()
+            except ValueError:
+                return str(path)
+
+        namer = sheet_namer()
+        pictures = sorted((root / "images").glob("beat_0*.jpg"))
         for index, concept in enumerate(concepts[:3]):
             choice = library.select(action=concept.scene, emotion=concept.emotion, situation=concept.background) if library else None
             pose = f"studio_assets/characters/bink/poses/{choice.path.name}" if choice else "studio_assets/characters/bink/reference/host.png"
-            prompts.append(external_thumbnail_prompt(concept, script, index, pose, character=channels.has_character(state_or_empty(project_id))))
+            people_refs = []
+            for person in (script.get("cast") or {}).get("people", []):  # the story's people in this idea: the drawing of their sheet with the thumbnail's feeling
+                if any(len(part) > 2 and part.lower() in concept.scene.lower() for part in (person["name"], *person["name"].split())):
+                    drawing = casting.pick_reference(root, person, concept.emotion, concept.scene, close_up=True, ask=namer)
+                    if drawing:
+                        people_refs.append((person["name"], shown(drawing)))
+            style = shown(pictures[min(len(pictures) - 1, 3 + index * 7)]) if pictures else ""  # a picture of this video: the look the thumbnail copies
+            prompts.append(external_thumbnail_prompt(concept, script, index, pose, character=channels.has_character(state_or_empty(project_id)), people_refs=people_refs, style_ref=style))
         meta.thumbnail_prompts = prompts
         metadata_path(root).write_text(meta.model_dump_json(indent=2), encoding="utf-8")
         (root / "youtube.txt").write_text(render_text(meta), encoding="utf-8")
@@ -1499,12 +1895,13 @@ def approved_gates(state: dict) -> set[str]:
 
 
 def wait_at(project_id: str, gate: str) -> bool:
-    """Stops at a review step until the user approves it (a project started with auto_approve never stops). True when it stopped."""
+    """Stop at the review step until its approval is recorded."""
     state = read_state(project_id)
-    if state.get("auto_approve") or gate in approved_gates(state):
+    if gate in approved_gates(state):
         return False
     progress, message = GATES[gate]
-    write_state(project_id, status="awaiting_approval", stage=f"review_{gate}", gate=gate, progress=progress, message=message)
+    write_state(project_id, status="awaiting_approval", stage=f"review_{gate}", gate=gate, progress=progress, message=message, auto_approve=False,
+                script_event=("review", "Script ready. Waiting for your approval before making pictures.") if gate == "script" else None)
     return True
 
 
@@ -1516,12 +1913,14 @@ def run(project_id: str) -> None:
         script = stage_script(project_id)
         write_state(project_id, title=script["title"], beat_count=len(flat_beats(script)))
         fresh = "script" not in approved_gates(read_state(project_id))  # the script is still to be approved: this is the moment to cast it and to check it
-        script = stage_cast(project_id, script, find=fresh)  # (the AI fact check runs only when the user presses 'Check the script': a free model reads Hindi number words badly and raises false alarms)
+        if fresh:
+            script = stage_cast(project_id, script)
         script = stage_continuity(project_id, script)  # once, before any picture: also for a project whose script was approved before this existed
         if fresh:
             stage_preproduction(project_id, script)
         if wait_at(project_id, "script"):
             return
+        stage_cast_sheets(project_id, script)
         stage_images(project_id, script)
         stage_check(project_id, script)
         if wait_at(project_id, "images"):
@@ -1722,14 +2121,14 @@ def new_project_settings(short: bool, seconds: int = 0, channel: str = channels.
     return settings
 
 
-def create(topic: str, minutes: int, auto_approve: bool = False, analysis_id: str = "", short: bool = False, seconds: int = 0, channel: str = channels.DEFAULT_CHANNEL) -> dict:
+def create(topic: str, minutes: int, *, analysis_id: str = "", short: bool = False, seconds: int = 0, channel: str = channels.DEFAULT_CHANNEL) -> dict:
     config = get_config()
     project_id = reserve_project_id()
     analysis = topic_intelligence.load(analysis_id, topic) if analysis_id else None
     if analysis:
         (project_dir(project_id) / "topic_analysis.json").write_text(json.dumps(analysis, ensure_ascii=False, indent=1), encoding="utf-8")
     state = write_state(
-        project_id, id=project_id, topic=topic.strip(), title=topic.strip()[:100], minutes=minutes, language=config.explainer_language, auto_approve=auto_approve, approved=False,
+        project_id, id=project_id, topic=topic.strip(), title=topic.strip()[:100], minutes=minutes, language=config.explainer_language, auto_approve=False, approved=False,
         status="queued", stage="queued", progress=0, message="Waiting to start", topic_analysis_id=analysis_id if analysis else "", created_at=datetime.now(timezone.utc).isoformat(),
         **new_project_settings(short, seconds, channel),
     )
@@ -1737,7 +2136,7 @@ def create(topic: str, minutes: int, auto_approve: bool = False, analysis_id: st
     return state
 
 
-def create_import(text: str, auto_approve: bool = False, format_hint: str | None = None, channel: str = channels.DEFAULT_CHANNEL) -> dict:
+def create_import(text: str, *, format_hint: str | None = None, channel: str = channels.DEFAULT_CHANNEL) -> dict:
     """A video from a script that was written outside the studio (a Short when the text has a SCRIPT: line). Raises script_import.ScriptFormatError (with what to change) when the text cannot be used."""
     parsed = script_import.parse(text, format_hint=format_hint)
     short = bool(parsed.get("short"))
@@ -1746,7 +2145,7 @@ def create_import(text: str, auto_approve: bool = False, format_hint: str | None
     (project_dir(project_id) / "script_source.txt").write_text(text, encoding="utf-8")
     state = write_state(
         project_id, id=project_id, topic=parsed["title"], title=parsed["title"][:100], minutes=max(1, round(script_import.estimated_minutes(parsed))), language=config.explainer_language,
-        auto_approve=auto_approve, approved=False, imported=True, warnings=parsed["warnings"], status="queued", stage="queued", progress=0, message="Waiting to start",
+        auto_approve=False, approved=False, imported=True, warnings=parsed["warnings"], status="queued", stage="queued", progress=0, message="Waiting to start",
         created_at=datetime.now(timezone.utc).isoformat(), **new_project_settings(short, round(script_import.estimated_minutes(parsed) * 60), channel),
     )
     start(project_id)
@@ -1757,7 +2156,8 @@ def grant(project_id: str) -> str:
     """Approve the review step the project is waiting at. Returns which step it was."""
     state = read_state(project_id)
     gate = state.get("gate") or "script"
-    write_state(project_id, approved_gates=sorted(approved_gates(state) | {gate}), approved=state.get("approved", False) or gate == "script")
+    write_state(project_id, approved_gates=sorted(approved_gates(state) | {gate}), approved=state.get("approved", False) or gate == "script",
+                script_event=("approved", "Script approved. Visual production can begin.") if gate == "script" else None)
     return gate
 
 
@@ -1770,6 +2170,8 @@ def approve(project_id: str, force: bool = False) -> str:
             raise ValueError("The script changed after its quality review. Run 'Check the script' again before approval.")
         if not report.get("passed"):
             raise ValueError(f"Script quality is {report.get('score', 0)}/100; 85 is required. Fix the listed issues and run the review again, or explicitly approve anyway.")
+    if (state.get("gate") or "script") == "script" and get_config().explainer_require_theme and not visual_themes.get(project_theme(state)):
+        raise ValueError("Choose the look of the pictures first (Script review: 'Picture look'). Every picture of the video is then drawn in that one style.")
     gate = grant(project_id)
     start(project_id)
     return gate
@@ -1869,6 +2271,7 @@ def regenerate_picture(project_id: str, number: int, note: str = "") -> None:
         data["last_problems"][image_name(number)] = note
         picture_check._write(root, data)
     (root / "images" / image_name(number)).unlink(missing_ok=True)
+    drop_plates(root, image_name(number))
     picture_check.forget(root, image_name(number))
     (root / "final.mp4").unlink(missing_ok=True)
 
@@ -1902,8 +2305,8 @@ def use_stock_clip(project_id: str, number: int, query: str) -> None:
     query = re.sub(r"\s+", " ", query).strip()[:60]
     if not query:
         raise ValueError("Write one or two English words for the clip, for example: old book")
-    if not config.pixabay_api_key:
-        raise ValueError("PIXABAY_API_KEY is empty in .env, so real clips cannot be searched")
+    if not config.stock_clips_configured:
+        raise ValueError("Enable Pixabay or Coverr in STOCK_ALLOWED_LICENSES and configure its API key in .env")
     script = read_script(project_id)
     if script is None:
         raise FileNotFoundError("The script is not written yet")
@@ -1912,7 +2315,7 @@ def use_stock_clip(project_id: str, number: int, query: str) -> None:
     folder.mkdir(exist_ok=True)
     temp = folder / f"_new_{number:03d}.mp4"
     try:
-        info = stock_video.fetch(config.pixabay_api_key, query, temp, 6.5, config.ffmpeg_executable)
+        info = _fetch_stock_clip(config, query, temp)
     except Exception as exc:
         raise ValueError(f"The clip could not be downloaded right now ({str(exc)[:100]}). Try again in a minute.") from exc
     if info is None:
@@ -1988,6 +2391,7 @@ def upload_picture(project_id: str, number: int, data: bytes) -> None:
         incoming.unlink(missing_ok=True)
     if result.returncode != 0:
         raise ValueError(f"That file is not a readable picture: {result.stderr[-200:]}")
+    drop_plates(root, image_name(number))  # its layers belonged to the old picture
     picture_check.forget(root, image_name(number), accept=True)  # the user's own picture is not judged
     (root / "final.mp4").unlink(missing_ok=True)
 
@@ -2036,6 +2440,7 @@ def update_beat(project_id: str, number: int, changes: dict) -> dict:
                 write_state(project_id, quality_score=None, quality_passed=False)
             if "image_prompt" in changes or "bink" in changes:
                 (root / "images" / image_name(number)).unlink(missing_ok=True)
+                drop_plates(root, image_name(number))
                 (root / "images" / image_name(number + SECOND)).unlink(missing_ok=True)
             (root / "final.mp4").unlink(missing_ok=True)
             return beat
@@ -2087,7 +2492,7 @@ def topics(refresh: bool = False, short: bool = False) -> list[dict]:
 
 
 def auto_run(force: bool = False) -> dict:
-    """What a weekly cron calls: start one new video from a fresh topic, unless one was started in the last five days."""
+    """Prepare a script for review from a fresh topic, unless a project was started in the last five days."""
     for item in list_projects():
         created = datetime.fromisoformat(item["created_at"]) if item.get("created_at") else None
         if not force and created and datetime.now(timezone.utc) - created < timedelta(days=5):
@@ -2097,7 +2502,7 @@ def auto_run(force: bool = False) -> dict:
     if not ideas:
         raise RuntimeError("No topic ideas could be made")
     idea = ideas[0]
-    project = create(f"{idea['title']}. {idea['hook']}".strip(), config.explainer_minutes, auto_approve=True)
+    project = create(f"{idea['title']}. {idea['hook']}".strip(), config.explainer_minutes)
     return {"started": True, "id": project["id"], "topic": idea["title"]}
 
 
@@ -2173,15 +2578,24 @@ def read_publish(project_id: str) -> dict:
     meta_file = metadata_path(project_dir(project_id))
     meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.is_file() else {}
     saved = json.loads(publish_path(project_id).read_text(encoding="utf-8")) if publish_path(project_id).is_file() else {}
-    choice = default_publish(meta)
+    choice = {**default_publish(meta), **saved}
     infos = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(stock_dir(project_id).glob("beat_*.json"))] if stock_dir(project_id).is_dir() else []
     lines = []
-    people = sorted({info["user"] for info in infos if info.get("kind") != "image" and info.get("user")})
+    people = sorted({info["user"] for info in infos if info.get("kind") != "image" and info.get("user")
+                     and info.get("source", "pixabay") == "pixabay"})
     if people:
         lines.append("Stock footage: Pixabay (" + ", ".join(people) + ")")
     for info in infos:
         if info.get("kind") == "image":
-            lines.append(f"Image: \"{info.get('title', '')}\"" + (f" by {info['user']}" if info.get("user") else "") + f" ({info.get('license', '')}), {info.get('page', '')}" if info.get("credit_needed") else f"Image: \"{info.get('title', '')}\" ({info.get('license', '')}), {info.get('source', 'Openverse')}")
+            credit = f"Image: \"{info.get('title', '')}\""
+            if info.get("user"):
+                credit += f" by {info['user']}"
+            credit += f" ({info.get('license', '')})"
+            links = [value for value in (info.get("page"), info.get("license_url")) if value]
+            lines.append(", ".join([credit, *links]))
+        elif info.get("source") == "coverr":
+            creator = f" by {info['user']} ({info['creator_page']})" if info.get("user") and info.get("creator_page") else ""
+            lines.append(f"Stock footage: \"{info.get('title') or 'Video'}\"{creator} on Coverr — {info.get('page', '')} — https://coverr.co/")
     music_file = project_dir(project_id) / "audio" / "music_used.json"
     tracks = json.loads(music_file.read_text(encoding="utf-8")) if music_file.is_file() else []
     if tracks:
@@ -2189,16 +2603,22 @@ def read_publish(project_id: str) -> dict:
     script = read_script(project_id) or {}
     if script.get("health"):
         lines.append("This video is for education only and is not medical advice. Please talk to a doctor about your own health.")
-    if lines:
-        choice["description"] = choice["description"].rstrip() + "\n\n" + "\n".join(lines)
-    return {**choice, **saved}
+    return _with_publish_credits(choice, lines)
+
+
+def _with_publish_credits(choice: dict, lines: list[str]) -> dict:
+    description = choice["description"].rstrip()
+    missing = [line for line in dict.fromkeys(lines) if line not in description.splitlines()]
+    if missing:
+        choice["description"] = "\n\n".join(filter(None, (description, "\n".join(missing))))
+    return choice
 
 
 def save_publish(project_id: str, **changes) -> dict:
     data = {**read_publish(project_id), **{key: value for key, value in changes.items() if value is not None}}
     data["tags"] = [tag.strip().lstrip("#") for tag in data["tags"] if tag.strip()]
     publish_path(project_id).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    return data
+    return read_publish(project_id)
 
 
 def regenerate_text(project_id: str, part: str) -> dict:

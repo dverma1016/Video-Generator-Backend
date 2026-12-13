@@ -1,5 +1,7 @@
 import json
 
+from PIL import Image
+
 from app.services import picture_check
 
 
@@ -42,15 +44,28 @@ def test_a_picture_made_again_or_uploaded_by_the_user_is_handled(tmp_path):
 
 
 def test_the_contact_sheet_is_made_with_numbers(tmp_path):
-    import shutil
-    from app.config import get_config
-    config = get_config()
-    ffmpeg = shutil.which(config.ffmpeg_executable) or config.ffmpeg_executable
-    make = __import__("subprocess")
     folder = tmp_path / "images"
     folder.mkdir()
     for i in range(1, 4):
-        make.run([ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:s=1344x768", "-frames:v", "1", str(folder / f"beat_00{i}.jpg")], check=True)
+        with Image.new("RGB", (1344, 768), "blue") as picture:
+            picture.save(folder / f"beat_00{i}.jpg")
     sheet = tmp_path / "sheet.jpg"
-    picture_check.contact_sheet(ffmpeg, config.fonts_dir, folder, [f"beat_00{i}.jpg" for i in range(1, 4)], sheet)
-    assert sheet.is_file() and sheet.stat().st_size > 2000
+    picture_check.contact_sheet("unavailable-ffmpeg", tmp_path, folder, [f"beat_00{i}.jpg" for i in range(1, 4)], sheet)
+    with Image.open(sheet) as picture:
+        assert picture.size == (1920, 360)
+        for offset in (0, 640, 1280):
+            badge = picture.crop((offset + 10, 10, offset + 50, 70))
+            assert badge.getextrema()[0][1] > 220  # white number on each blue tile
+
+
+def test_a_picture_made_of_panels_is_found_without_asking_an_ai(tmp_path):
+    from PIL import Image, ImageDraw
+    from app.services import picture_check
+    plain, panels = tmp_path / "plain.jpg", tmp_path / "panels.jpg"
+    Image.new("RGB", (1344, 768), (40, 60, 120)).save(plain)
+    image = Image.new("RGB", (1344, 768), (40, 60, 120))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((700, 0, 1344, 768), fill=(200, 120, 60))
+    draw.rectangle((696, 0, 706, 768), fill=(255, 255, 255))
+    image.save(panels)
+    assert picture_check.is_collage(panels) and not picture_check.is_collage(plain)

@@ -6,15 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .hinglish import caption_word
-
 YELLOW = r"{\c&H004EC1E8&}"
-ORANGE = r"{\c&H00007AFF&}"
 WHITE = r"{\c&H00FFFFFF&}"
-POP = r"{\fscx112\fscy112}"
-NORMAL_SCALE = r"{\fscx100\fscy100}"
-WORDS_PER_CAPTION = 3
-WORDS_PER_CAPTION_WIDE = 4  # a 16:9 line is wide enough for four words
 FPS = 30
 
 # Still images should feel like deliberately framed shots, not a slideshow with a
@@ -28,7 +21,7 @@ RENDER_SCALE = 2
 # A still is never blown up past this many output pixels per picture pixel; beyond it the
 # picture looks soft. A close look (zoom) and a push-in are reduced to stay inside it.
 MAX_UPSCALE = 1.75
-RENDER_VERSION = "q3"  # part of every shot's file name: bump it when the look of a rendered shot changes, so old shots are rendered again
+RENDER_VERSION = "q4"  # q4: one continuous animated shot per still; never reuse the old repeated-cut cache
 
 
 def _picture_size(path: Path) -> tuple[int, int] | None:
@@ -55,7 +48,7 @@ def _overscan(kind: str, intensity: float) -> float:
 
 @dataclass
 class Shot:
-    """One beat on screen: an image, the time it is shown, and the spoken words (global clock) for captions."""
+    """One beat on screen, with its image and timing on the narration clock."""
 
     number: int
     image: Path
@@ -80,8 +73,13 @@ class Shot:
     transition: str = "cut"
     grade: str = "cinematic"
     atmosphere: str = "clean"
-    emphasis: str = "keyword"
     render_key: str = "base"  # changes when an edit decision changes, so only affected shots are rendered again
+    parallax: bool = False  # a still picture seen by a gliding camera with depth (near parts move more than far ones); a problem there falls back to the normal camera move
+    parallax_style: str = ""  # which depth camera move (truck, arc, dolly_in, dolly_out, rise, drift); chosen by parallax_plan
+    parallax_dir: int = 0  # +1 / -1: which way the move goes
+    ambient: str = ""  # 'dust' or 'embers': soft specks floating at different depths
+    parallax_rendered: bool = field(default=False, init=False)
+    parallax_error: str = field(default="", init=False, repr=False)
 
 
 def _run(command: list[str], label: str, timeout: int = 900) -> None:
@@ -231,9 +229,16 @@ class VideoEditor:
         except (OSError, ValueError, TypeError, json.JSONDecodeError, subprocess.SubprocessError):
             return False
 
+    @staticmethod
+    def _output_clip(shot: Shot, clip: Path) -> Path:
+        """Keep a flat fallback separate so a future render can retry the depth shot."""
+        return clip.with_suffix(".flat.mp4") if shot.parallax_error else clip
+
     def _render_or_reuse_shot(self, shot: Shot, index: int, width: int, height: int, clip: Path, frames: int) -> None:
         """Reuse a verified shot, otherwise render atomically and verify it."""
         if self._valid_shot(clip, frames, width, height):
+            shot.parallax_rendered = shot.parallax and not shot.video
+            shot.parallax_error = ""
             return
         temporary = clip.with_name(f"{clip.stem}.part.mp4")
         temporary.unlink(missing_ok=True)
@@ -243,7 +248,7 @@ class VideoEditor:
         except RuntimeError as exc:
             render_error = exc
         if self._valid_shot(temporary, frames, width, height):
-            temporary.replace(clip)
+            temporary.replace(self._output_clip(shot, clip))
             return
         temporary.unlink(missing_ok=True)
         if render_error is not None:
@@ -268,15 +273,13 @@ class VideoEditor:
                 break
         return " ".join(marked[:split]) + r"\N" + " ".join(marked[split:])
 
-    def write_subtitles(self, title: str, highlight: str, shots: list[Shot], destination: Path, width: int, height: int) -> None:
-        wide = width > height  # a 16:9 video: captions low and centred, above the player controls, no title card
-        font_size = round(height * 0.056) if wide else 46 if width <= 720 else 70
+    def write_graphics(self, title: str, highlight: str, shots: list[Shot], destination: Path, width: int, height: int) -> None:
+        """Write the authored title and wide-format fact callouts."""
+        wide = width > height
+        callout_size = round(height * 0.056)
         title_size = 54 if width <= 720 else 80
         outline = max(3, round(height * 0.0042)) if wide else 4 if width <= 720 else 6
-        per_caption = WORDS_PER_CAPTION_WIDE if wide else WORDS_PER_CAPTION
-        # YouTube Shorts UI safe zones: avoid right-side action buttons (like/comment) and bottom metadata (title/channel)
-        margin_x = round(width * (0.12 if wide else 0.12))
-        margin_bottom = round(height * (0.085 if wide else 0.28))
+        margin_x = round(width * 0.12)
         margin_top = round(height * 0.095)
         lines = [
             "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}", f"PlayResY: {height}",
@@ -285,10 +288,8 @@ class VideoEditor:
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
             "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
             "Alignment, MarginL, MarginR, MarginV, Encoding",
-            # the picture fills the whole 9:16 frame; text sits within YouTube Shorts mobile safe zones:
-            f"Style: Caption,Arial,{font_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},2,2,{margin_x},{margin_x},{margin_bottom},1",
             f"Style: Title,Arial,{title_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},2,8,{margin_x},{margin_x},{margin_top},1",
-            f"Style: Callout,Arial,{round(font_size * 0.95)},&H00FFFFFF,&H000000FF,&H00007AFF,&H80000000,-1,0,0,0,100,100,0,0,3,{max(10, round(font_size * 0.28))},0,7,{margin_x},{margin_x},{round(height * 0.07)},1",
+            f"Style: Callout,Arial,{round(callout_size * 0.95)},&H00FFFFFF,&H000000FF,&H00007AFF,&H80000000,-1,0,0,0,100,100,0,0,3,{max(10, round(callout_size * 0.28))},0,7,{margin_x},{margin_x},{round(height * 0.07)},1",
             "", "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         ]
@@ -298,40 +299,12 @@ class VideoEditor:
         for shot in shots:
             if shot.callout and wide:
                 lines.append(f"Dialogue: 3,{_ass_time(shot.start + 0.25)},{_ass_time(shot.start + shot.duration)},Callout,,0,0,0,,{_ass_escape(shot.callout)}")
-        for shot in shots:
-            shot_end = shot.start + shot.duration
-            words = [{**word, "roman": word.get("roman") or caption_word(word["text"])} for word in shot.words]
-            words = [word for word in words if word["roman"]]
-            if words:
-                words[0]["roman"] = words[0]["roman"][:1].upper() + words[0]["roman"][1:]
-            chunks: list[list[dict]] = []
-            for word in words:
-                if not chunks or len(chunks[-1]) >= per_caption or word["start"] - chunks[-1][-1]["end"] > 0.35:
-                    chunks.append([])
-                chunks[-1].append(word)
-            for chunk_index, chunk in enumerate(chunks):
-                following = chunks[chunk_index + 1][0]["start"] if chunk_index + 1 < len(chunks) else None
-                for position, word in enumerate(chunk):
-                    start = word["start"]
-                    if position + 1 < len(chunk):
-                        end = chunk[position + 1]["start"]
-                    else:
-                        end = word["end"] + 0.12
-                        if following is not None:
-                            end = min(end, following)
-                    end = min(end, shot_end)
-                    if end <= start:
-                        continue
-                    accent = ORANGE if shot.emphasis in ("number", "reveal") else YELLOW
-                    text = " ".join(
-                        f"{accent}{POP}{_ass_escape(item['roman'])}{NORMAL_SCALE}{WHITE}" if index == position else _ass_escape(item["roman"])
-                        for index, item in enumerate(chunk)
-                    )
-                    lines.append(f"Dialogue: 2,{_ass_time(start)},{_ass_time(end)},Caption,,0,0,0,,{text}")
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text("\n".join(lines), encoding="utf-8-sig")
 
     def _render_shot(self, shot: Shot, index: int, width: int, height: int, clip: Path, frames: int) -> None:
+        shot.parallax_rendered = False
+        shot.parallax_error = ""
         if shot.video and shot.pose and shot.studio:  # the clip plays on a TV in the studio and BINK stands beside it, bobbing a little as if he is explaining
             tv_w, tv_h, border = round(width * 0.615), round(height * 0.615), round(height * 0.011)
             tv_x, tv_y = round(width * 0.068), round(height * 0.14)
@@ -363,6 +336,24 @@ class VideoEditor:
             ], f"Rendering stock shot {shot.number}")
             return
         kind = shot.motion or ("impact" if shot.impact else MOTIONS[(index + (2 if shot.punch_in else 0)) % len(MOTIONS)])
+
+        if shot.parallax:
+            try:
+                from . import parallax
+
+                size = _picture_size(shot.image)
+                zoom = shot.zoom
+                if size and size[0] > 0 and size[1] > 0:  # never blow the picture up past what stays sharp
+                    zoom = max(1.0, min(zoom, MAX_UPSCALE / (max(width / size[0], height / size[1]) * 1.07)))
+                parallax.render(shot.image, width, height, frames, clip, ffmpeg=self.ffmpeg, look=_look_filters(shot, frames), fps=FPS, kind=kind,
+                                intensity=shot.motion_intensity, zoom=zoom, focus_x=shot.focus_x, focus_y=shot.focus_y,
+                                style=shot.parallax_style, direction=shot.parallax_dir, ambient=shot.ambient)
+                shot.parallax_rendered = True
+                return
+            except Exception as exc:  # no depth model, a damaged picture, anything: this shot just gets its normal camera move
+                shot.parallax_error = str(exc)[:160] or type(exc).__name__
+                print(f"parallax skipped for shot {shot.number}: {shot.parallax_error}", flush=True)
+                clip.unlink(missing_ok=True)
 
         x, y = _motion_expressions(kind, frames, width, height, shot.motion_intensity)
         overscan = _overscan(kind, shot.motion_intensity)
@@ -421,7 +412,7 @@ class VideoEditor:
         renders = project_root / "renders"
         renders.mkdir(parents=True, exist_ok=True)
         clips = [renders / f"shot_{shot.number:03d}_{shot.render_key}_{RENDER_VERSION}.mp4" for shot in shots]
-        # every cut lands on the frame nearest to where the voice says it should, so picture, captions and sound effects stay on one clock
+        # Snap the picture cuts to the narration and sound effects clock.
         bounds = [round(shot.start * FPS) for shot in shots] + [round((shots[-1].start + shots[-1].duration) * FPS)]
         frame_counts = [max(1, bounds[i + 1] - bounds[i]) for i in range(len(shots))]
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -429,7 +420,8 @@ class VideoEditor:
                 future.result()
 
         concat_file = renders / "concat.txt"
-        concat_file.write_text("\n".join("file '" + clip.as_posix().replace("'", "'\\''") + "'" for clip in clips), encoding="utf-8")
+        outputs = [self._output_clip(shot, clip) for shot, clip in zip(shots, clips)]
+        concat_file.write_text("\n".join("file '" + clip.as_posix().replace("'", "'\\''") + "'" for clip in outputs), encoding="utf-8")
         joined = renders / "joined.mp4"
         _run([self.ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", str(joined)], "Joining shots")
 
@@ -438,10 +430,10 @@ class VideoEditor:
         partial.unlink(missing_ok=True)  # leftover of a render that was stopped midway
         total = sum(frame_counts) / FPS
         video_filter = f"fade=t=out:st={max(0.0, total - 0.6):.2f}:d=0.6"
-        if overlay:  # the Shorts look: title and word-by-word captions on the picture (long videos pass overlay=False)
-            subtitles = project_root / "subtitles" / "captions.ass"
-            self.write_subtitles(title, highlight, shots, subtitles, width, height)
-            escaped_ass = subtitles.as_posix().replace(":", r"\:").replace("'", r"\'")
+        if overlay and (title or (width > height and any(shot.callout for shot in shots))):
+            graphics = renders / "graphics.ass"
+            self.write_graphics(title, highlight, shots, graphics, width, height)
+            escaped_ass = graphics.as_posix().replace(":", r"\:").replace("'", r"\'")
             fonts_dir = self.fonts_dir.as_posix().replace(":", r"\:").replace("'", r"\'")
             video_filter += f",ass='{escaped_ass}':fontsdir='{fonts_dir}'"
         _run([

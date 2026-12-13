@@ -57,12 +57,23 @@ def test_a_new_short_remembers_its_format_and_length(workdir, monkeypatch):
     monkeypatch.setattr(explainer, "start", lambda project_id: True)
     state = explainer.create_import(SHORT_SCRIPT)
     assert state["format"] == "short" and 30 <= state["seconds"] <= 40
+    assert state["auto_approve"] is False and state["approved"] is False
     assert state["voice_emotion"] is True and state["sheet_model_big"] is True
     assert explainer.frame_size(state) == (768, 1344)
     long_state = explainer.create("Why do we dream?", 6)
     assert long_state["format"] == "long" and "seconds" not in long_state
+    assert long_state["auto_approve"] is False and long_state["approved"] is False
     assert explainer.frame_size(long_state) == (1920, 1088)
     assert {project["format"] for project in explainer.list_projects()} == {"short", "long"}
+
+
+def test_scheduled_drafts_keep_approval_enabled(workdir, monkeypatch):
+    monkeypatch.setattr(explainer, "start", lambda project_id: True)
+    monkeypatch.setattr(explainer, "topics", lambda: [{"title": "Night sky", "hook": "Why do stars twinkle?"}])
+    scheduled = explainer.auto_run(force=True)
+    assert scheduled["started"]
+    state = explainer.read_state(scheduled["id"])
+    assert state["auto_approve"] is False and state["approved"] is False
 
 
 def test_an_old_project_keeps_the_way_it_was_made():

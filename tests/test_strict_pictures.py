@@ -1,19 +1,20 @@
 """The strict picture check (beat by beat, with reference sheets, two opinions, never silently skipped) and the recurring objects of a story."""
 import json
-import shutil
-import subprocess
 
 import pytest
+from PIL import Image
 
 from app import config as app_config
 from app.services import explainer, objects, picture_check, script_import
 
-FFMPEG = shutil.which("ffmpeg") or app_config.get_config().ffmpeg_executable
+FFMPEG = "unavailable-ffmpeg"  # Picture checks must work without a video encoder.
 
 
 def make_picture(path, colour="red", size="1344x768"):
     path.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"color=c={colour}:size={size}", "-frames:v", "1", str(path)], check=True)
+    width, height = (int(value) for value in size.split("x"))
+    with Image.new("RGB", (width, height), colour) as image:
+        image.save(path)
 
 
 def test_a_beat_is_checked_big_with_its_reference_sheets(tmp_path):
@@ -23,7 +24,6 @@ def test_a_beat_is_checked_big_with_its_reference_sheets(tmp_path):
     out = tmp_path / "sheet.jpg"
     picture_check.beat_sheet(FFMPEG, app_config.get_config().fonts_dir, [tmp_path / "images" / "beat_001.jpg", tmp_path / "images" / "beat_1001.jpg"],
                              [picture_check.Reference("BINK", tmp_path / "bink.png")], out)
-    from PIL import Image
     with Image.open(out) as image:
         assert image.size == (1536, 432 + 260)  # two big pictures side by side, the reference strip below
 
@@ -218,6 +218,13 @@ def test_groq_waits_only_when_its_minute_allowance_is_nearly_used():
     picture_check._last_call.clear()
 
 
+def _require_script(project_id: str) -> dict:
+    """Read a project's script in tests where it must already exist."""
+    loaded = explainer.read_script(project_id)
+    assert loaded is not None
+    return loaded
+
+
 def test_a_group_of_beats_is_finished_before_the_next_and_never_checked_again(tmp_path, monkeypatch):
     monkeypatch.setattr(app_config.get_config(), "explainer_output_dir", tmp_path)
     monkeypatch.setattr(explainer, "start", lambda project_id: True)
@@ -247,11 +254,11 @@ def test_a_group_of_beats_is_finished_before_the_next_and_never_checked_again(tm
     monkeypatch.setattr(picture_check, "judge_beat", judge)
     monkeypatch.setattr(explainer, "stage_images", make)
     monkeypatch.setattr(explainer, "check_real", lambda project_id, script: [])
-    explainer.strict_check(pid, explainer.read_script(pid))
+    explainer.strict_check(pid, _require_script(pid))
     assert sorted(log[:2]) == [("check", "beat_001.jpg"), ("check", "beat_002.jpg")]  # the group is checked together
     assert log[2:] == [("make", "beat_001.jpg"), ("make", "beat_1001.jpg"), ("check", "beat_001.jpg")]  # only the bad beat is made and checked again
     log.clear()
-    explainer.strict_check(pid, explainer.read_script(pid))
+    explainer.strict_check(pid, _require_script(pid))
     assert log == []  # every beat passed: nothing is looked at again
 
 
@@ -301,6 +308,66 @@ def test_fix_this_picture_remembers_what_was_wrong(tmp_path, monkeypatch):
     assert "two Binks and text on the book" in prompt
 
 
-def test_the_automatic_picture_check_is_off_by_default():
+def test_the_automatic_picture_check_is_on_by_default():
+    # 2026-12-02: broken pictures (three arms, cut heads, odd eyes) reached the videos while the check was off, so every picture is checked again
     from app.config import AppConfig as Settings
-    assert Settings.model_fields["explainer_picture_check"].default is False
+    assert Settings.model_fields["explainer_picture_check"].default is True
+
+
+def _project_with_pictures(tmp_path, monkeypatch, count):
+    monkeypatch.setattr(app_config.get_config(), "explainer_output_dir", tmp_path)
+    monkeypatch.setattr(explainer, "start", lambda project_id: True)
+    pid = explainer.create_import("TITLE: x\n## One\n" + "यह एक छोटा सा परीक्षण वाक्य है जो हिंदी में लिखा गया है।\n" * 12)["id"]
+    root = explainer.project_dir(pid)
+    beats = [{"text": str(i), "image_prompt": f"p{i}", "bink": "none", "impact": False, "pause_before": 0.0} for i in range(1, count + 1)]
+    explainer.write_script_file(pid, {"title": "x", "setting": "s", "second_pictures": False, "sections": [{"heading": "h", "beats": beats}]})
+    names = [f"beat_{i:03d}.jpg" for i in range(1, count + 1)]
+    for name in names:
+        make_picture(root / "images" / name)
+
+    def make(project_id, script):
+        for name in names:
+            if not (root / "images" / name).is_file():
+                made[name] = made.get(name, 0) + 1
+                make_picture(root / "images" / name)
+
+    made: dict = {}
+    monkeypatch.setattr(explainer, "stage_images", make)
+    monkeypatch.setattr(explainer, "check_real", lambda project_id, script: [])
+    return pid, root, names, made
+
+
+def test_a_wrong_picture_is_made_again_until_it_is_right_at_most_five_pictures_and_the_last_keeps_the_checkers_remark(tmp_path, monkeypatch):
+    """Every new try costs Cloudflare's free daily limit: the picture, then at most 4 new tries (5 in all, 5 checks), however often the project is stopped and continued.
+    The 5th picture, if it is still wrong, stays with the checker's red remark under it (the page shows it)."""
+    pid, root, names, made = _project_with_pictures(tmp_path, monkeypatch, 3)
+    checked: dict = {}
+
+    def judge(it, *a, **k):
+        for name in it.names:
+            checked[name] = checked.get(name, 0) + 1
+        return {name: "extra arms" for name in it.names}  # the checker never likes it
+
+    monkeypatch.setattr(picture_check, "judge_beat", judge)
+    assert app_config.get_config().explainer_check_retries == 4
+    for _ in range(6):
+        explainer.strict_check(pid, _require_script(pid))
+    assert made == {name: 4 for name in names} and checked == {name: 5 for name in names}
+    assert all((root / "images" / name).is_file() for name in names)  # the last picture is kept
+    assert picture_check.results(root) == {name: "extra arms" for name in names}  # ...with the remark the page shows under it
+
+
+def test_a_picture_that_is_right_the_second_time_is_not_made_again_and_has_no_remark(tmp_path, monkeypatch):
+    pid, root, names, made = _project_with_pictures(tmp_path, monkeypatch, 2)
+    answers = {"beat_001.jpg": ["extra arms", ""], "beat_002.jpg": [""]}
+    checked: dict = {}
+
+    def judge(it, *a, **k):
+        name = it.names[0]
+        checked[name] = checked.get(name, 0) + 1
+        return {name: answers[name].pop(0)}
+
+    monkeypatch.setattr(picture_check, "judge_beat", judge)
+    explainer.strict_check(pid, _require_script(pid))
+    assert made == {"beat_001.jpg": 1} and checked == {"beat_001.jpg": 2, "beat_002.jpg": 1}  # one new picture, no more
+    assert picture_check.results(root) == {"beat_001.jpg": "", "beat_002.jpg": ""}  # no remark on either

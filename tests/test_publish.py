@@ -18,6 +18,21 @@ def test_user_edits_win_and_tags_are_cleaned(tmp_path, monkeypatch):
     assert choice["title"] == "Mine" and choice["thumbnail"] == 3 and choice["tags"] == ["new", "tag two"] and choice["description"].startswith("d")
 
 
+def test_coverr_credit_is_added_once_after_description_edits(tmp_path, monkeypatch):
+    monkeypatch.setattr(explainer, "project_dir", lambda _: tmp_path)
+    explainer.save_publish("p", description="My narration summary")
+    stock = tmp_path / "stock"
+    stock.mkdir(exist_ok=True)
+    (stock / "beat_001.json").write_text(json.dumps({
+        "kind": "video", "source": "coverr", "title": "Lake", "page": "https://coverr.co/videos/lake",
+    }), encoding="utf-8")
+    description = explainer.read_publish("p")["description"]
+    assert description.startswith("My narration summary")
+    assert "https://coverr.co/videos/lake" in description
+    assert "Pixabay" not in description
+    assert explainer.save_publish("p", description=description)["description"] == description
+
+
 def test_tags_follow_the_research_first_without_duplicates():
     from app.services.explainer_package import dynamic_tags
     tags = dynamic_tags(["Kiss science", "why do we kiss"], {"suggestions": ["Why do we kiss", "kiss meaning"], "common_tags": ["kiss", "science"]})

@@ -1,15 +1,15 @@
 # AI Story Video Studio
 
-Turns one idea into a vertical (720×1280) English short video (for English-speaking YouTube audiences). You choose the **story type**; the script is dialogue-driven with a hook and a payoff that fits the type; a multi-voice human-sounding narration; cinematic illustrations that cut every few seconds; word-by-word highlighted Hinglish captions; and a quiet music/sound-effect bed.
+Turns one idea into a vertical (720×1280) English short video with a dialogue-driven script, multi-voice narration, cinematic illustrations, music and sound effects.
 
 | Stage | Tool |
 |---|---|
 | Script: hook, dialogue, delivery notes, storyboard (draft + polish passes) | Gemini (`GEMINI_TEXT_MODEL`) |
 | Narration: narrator + a different voice per character, with emotion directions | Gemini TTS (`GEMINI_TTS_MODEL`); edge-tts as a lighter fallback |
-| Word timing for captions | Local: the words are laid over the moments the voice actually sounds (no paid service) |
+| Word timing for cuts | Local alignment to the narration |
 | Character sheets and scene art (9:16) | You: the app writes the prompts, you make the pictures with any image AI and upload them (`IMAGE_MODE=manual`) |
 | Music composed per story type (strings, drone, pulse, reverb) that follows the story's tension, plus rare effects: riser + hit on big moments | numpy synthesizer + FFmpeg (or your own tracks) |
-| Camera moves, punch-ins, shake, captions, MP4 export, validation | FFmpeg / FFprobe |
+| Camera moves, punch-ins, shake, MP4 export, validation | FFmpeg / FFprobe |
 
 Backend is FastAPI + SQLite; frontend is React + Vite. Jobs run one at a time and can be cancelled. Retrying reuses finished voice blocks and images; editing a beat's text, or deleting an image, regenerates only that part.
 
@@ -48,12 +48,12 @@ Looks: cinematic animated film, soft storybook watercolour, bright comedy cartoo
 ## Setup (Windows)
 
 1. Install Python 3.11/3.12, Node.js 20+, and FFmpeg (`winget install Gyan.FFmpeg`).
-2. Run `backend\scripts\setup.ps1`.
+2. Double-click `start.bat` in the repository root. The first start installs the Python and frontend dependencies, creates `backend\.env` when missing, starts both servers, waits for them, and opens the studio. Later, use the same file to start immediately.
 3. Open `backend\.env` and fill in:
    - `GEMINI_API_KEY` from https://aistudio.google.com/apikey. The free tier writes stories and speaks a few lines per minute (the studio paces itself, so voice takes a few minutes). Enable billing on the key's project for faster voice.
    - No OpenAI key is needed. After the story is written the app shows the image prompts; make the pictures (vertical 9:16), upload them on the Generation page (or drop them in `output/short_videos/<project>/images/` using the listed names), then press Start. Projects are named by date and serial, e.g. `2026-10-22_001`.
    - Voice settings are in `backend/.env` too: `GEMINI_TTS_MODEL` (primary voice model), `GEMINI_TTS_FALLBACK_MODELS` (tried in order when a model's free daily quota is used up), `CHARACTER_VOICES_MALE` / `CHARACTER_VOICES_FEMALE` (voices given to characters by gender) and `VOICE_SPEED`, `VOICE_DETAIL` (`high` records a fresh take whenever the emotion changes, about 20 takes for a 90 s video; `saver` merges neighbouring moods into about 15 takes to save free-tier quota). The pace also follows the situation: slower for whispers and dread, faster for panic and excitement.
-4. Run `backend\scripts\start.ps1`, open http://127.0.0.1:5173 and use **Settings → Run diagnostics**.
+4. Double-click `start.bat` again after saving the keys, then use **Settings → Run diagnostics**. For terminal use without opening a browser, run `backend\scripts\start.ps1`.
 
 Keep keys only in `backend/.env` (git-ignored). Revoke any key you have pasted into a chat or screenshot.
 
@@ -65,7 +65,7 @@ Keep keys only in `backend/.env` (git-ignored). Revoke any key you have pasted i
 4. **Sound.** Modelled on a measured professional reel: the voice leads and almost no energy sits above 4 kHz. The music is one continuous, deep bed composed for the video's length (strings voiced for phone speakers, a low drone, a slow legato line, a felt pulse, reverb for depth) and it follows the story's tension: calm and dark at first, more open as a twist approaches, settling at the end. It sits about 18 dB under the voice while speaking and about 13 dB under it in pauses. Effects are rare: before each of the 3-5 big moments the music dips, a riser builds and a hit lands (or a rimshot, bell or ding, by type); a faint whoosh marks only the occasional scene change in dark types. Every voice take gets a de-esser, whispers get an extra roll-off, and the final mix is gently compressed and normalised to about -15 LUFS. Turn it off in Settings or with `SOUND_DESIGN=false`. Examples of each mood are in `output/sound_previews/`.
 
    **Use real music instead:** drop licensed tracks into `studio_assets/music/<mood>/` (see the README there). They replace the composed bed and get the same looping, ducking and dips.
-5. **Render.** Constant-scale cinematic framing with eased pans, vertical drifts and intentional holds (no animated zoom), a short damped shake on impact beats, captions with the spoken word highlighted, then H.264/AAC and an FFprobe check.
+5. **Render.** Cinematic framing with eased pans, vertical drifts, intentional holds and a short damped shake on impact beats. FFmpeg exports H.264/AAC and FFprobe verifies the file.
 
 ## Cost and time (rough, for a 90 s video)
 
@@ -78,8 +78,6 @@ Keep keys only in `backend/.env` (git-ignored). Revoke any key you have pasted i
 - **Gemini voice `429`:** wait a minute and press Retry, enable billing, or set `VOICE_ENGINE=edge` (flatter, but fast).
 - **Story fails with 404:** Google retires model names; set `GEMINI_TEXT_MODEL` to a current one.
 - **Voice sounds off for a line:** edit the beat text or delivery in the Story Editor and retry; only that voice block is re-recorded.
-- **Captions look wrong:** `FONTS_DIR` must contain Arial (default `C:/Windows/Fonts`).
-- **A Hinglish caption is spelled oddly:** transliteration is rule based; add the word to `_COMMON` in `backend/app/services/hinglish.py`.
 
 ## Development
 
@@ -95,27 +93,21 @@ npm run build
 npm run dev
 ```
 
-## Clip Shorts (separate from the animation studio)
-
-The **Clip Shorts** page cuts vertical, captioned Shorts out of a long video: transcript with Groq Whisper, the most engaging self-contained moments picked by a model, 9:16 clips with word-by-word captions, and a title, description and credit line for each. Output goes to `output/clip_videos/<date>_<serial>/`. Settings are in the `CLIPS_*` section of `backend/.env`.
-
-It only accepts videos you own, videos published under a Creative Commons licence (the credit line is added to every description), or videos whose owner gave you written permission. Cutting other creators' videos without permission leads to copyright claims or strikes and is not eligible for monetization under YouTube's reused-content policy.
-
-## Long videos (Explainer, separate from the animation studio and Clip Shorts)
+## Long videos (Explainer)
 
 The **Long videos** page makes a 3-10 minute 16:9 explainer, in Hindi or English, with one recurring host: Bink. His complete deployable asset library and pose-selection manifest live in `backend/assets/characters/bink/`.
 
 1. **Script:** written in small steps (outline, then one call per section), Gemini first and Groq when Gemini is busy. You read and edit it, then approve.
-   **Every step stops for your approval** (script, pictures, voice, then the final review render): on the pictures you can make a new one, change its text or upload your own; on the voice you can play each part and redo any of them; final QC checks the rendered file before the publishing kit. Tick "do not stop for my approval" to skip all the stops.
+   **Every step stops for your approval**: script, pictures, voice and final review. Character sheets and scene pictures start after script approval. Review or replace pictures, listen to and redo voice parts, and inspect the final render and publishing kit before finishing.
 2. **Pictures:** Cloudflare Workers AI (FLUX.2 klein), native 16:9. Before each image, the Bink asset manifest evaluates his action, delivery emotion and scene situation, then attaches the best matching pose while keeping the same canonical identity. The free plan allows about 80-90 pictures a day.
 3. **Voice:** Gemini TTS in long takes (about a dozen calls per video). With `EXPLAINER_VOICE_ENGINE=gemini` it waits for the free daily quota instead of switching voice; `mixed` lets edge-tts fill in; `edge` uses edge-tts only.
 4. **Render:** Ken Burns moves, extra cuts inside long beats, music and sound effects, chapters and YouTube details.
 
-Every stage is saved. When a free daily limit runs out the project pauses and continues by itself (the backend checks every 2 minutes). A weekly scheduler can start a new video with `POST /api/explainer/auto-run` and the header `X-Cron-Secret` (set `EXPLAINER_CRON_SECRET` in `backend/.env`). Settings are in the `EXPLAINER_*` and `CLOUDFLARE_*` part of `backend/.env`; output goes to `output/long_videos/<date>_<serial>/`.
+Every stage is saved. After a quota reset, the scheduler can resume work up to the next pending approval. A weekly scheduler can prepare a new script for review with `POST /api/explainer/auto-run` and the header `X-Cron-Secret` (set `EXPLAINER_CRON_SECRET` in `backend/.env`). Settings are in the `EXPLAINER_*` and `CLOUDFLARE_*` part of `backend/.env`; output goes to `output/long_videos/<date>_<serial>/`.
 
 ## Short videos: the same steps as the long videos
 
-Since 2026-11-18 a Short is made by the **same pipeline and page as a long video**, only vertical (9:16, 1080x1920) and 30 seconds to 3 minutes long. The **Short videos** page looks like the Long videos page: research the topic, then Script -> Visuals -> Voice -> Final QC -> Publish, with your approval at each step (tick "Do not stop for my approval" to skip the stops). The Shorts get everything the long videos have: a character sheet for every person of the story (so the hero looks the same in every picture), the visual bible, the picture check, music that follows each part of the story, the story sounds from `backend/assets/sfx/`, captions and the hook title on top, and a publishing kit with `#Shorts` (no custom thumbnail: YouTube shows a frame of the Short).
+The **Short videos** page uses the same production and approval steps as Long videos. Shorts use a vertical 9:16 frame and run 30 seconds to 3 minutes. Both formats render without narration subtitles. The Shorts publishing kit includes `#Shorts`.
 
 Long videos and Shorts use **one script format** (full guide: `backend/docs/SCRIPT_FORMAT.md`, examples in `backend/examples/video_scripts/`). Paste it under **Use my own script** on either page; the `FORMAT:` line decides what is made:
 

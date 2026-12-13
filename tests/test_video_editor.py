@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from app.services.video_editor import MOTIONS, Shot, VideoEditor, _look_filters, _motion_expressions
 
 
@@ -31,6 +33,45 @@ def test_cinematic_look_combines_grade_atmosphere_and_transition():
     assert "fade=t=in" in filters and "color=white" in filters
 
 
+@pytest.mark.parametrize(("resolution", "title", "callout"), [
+    ("1080x1920", "", ""),
+    ("720x1280", "Hook title", ""),
+    ("1920x1080", "", "Key fact"),
+])
+def test_final_render_ignores_cached_and_timed_subtitles(monkeypatch, tmp_path, resolution, title, callout):
+    from app.services import video_editor
+
+    editor = VideoEditor("ffmpeg", "ffprobe", tmp_path)
+    cached = tmp_path / "subtitles" / "captions.ass"
+    cached.parent.mkdir()
+    cached.write_text("Old caption cache", encoding="utf-8")
+    commands = []
+
+    def run(command, label, **_):
+        commands.append(command)
+        Path(command[-1]).touch()
+
+    monkeypatch.setattr(video_editor, "_run", run)
+    monkeypatch.setattr(editor, "require_tools", lambda: None)
+    monkeypatch.setattr(editor, "_render_or_reuse_shot", lambda *args: None)
+    monkeypatch.setattr(editor, "validate", lambda _path, expected: expected)
+
+    shot = Shot(1, tmp_path / "image.png", 0, 1, callout=callout,
+                words=[{"text": "Spoken marker", "start": 0.2, "end": 0.8}])
+    editor.render(title=title, shots=[shot], audio=tmp_path / "voice.wav", resolution=resolution, project_root=tmp_path)
+
+    command = commands[-1]
+    filters = command[command.index("-vf") + 1]
+    assert "captions.ass" not in filters
+    assert [command[i + 1] for i, arg in enumerate(command) if arg == "-map"] == ["0:v:0", "1:a:0"]
+    if title or callout:
+        assert "graphics.ass" in filters
+        graphics = (tmp_path / "renders" / "graphics.ass").read_text(encoding="utf-8-sig")
+        assert (title or callout) in graphics and "Spoken marker" not in graphics
+    else:
+        assert "ass=" not in filters
+
+
 def test_a_verified_shot_is_reused_without_rendering(monkeypatch, tmp_path):
     editor = VideoEditor("ffmpeg", "ffprobe", tmp_path)
     clip = tmp_path / "shot_001.mp4"
@@ -39,6 +80,43 @@ def test_a_verified_shot_is_reused_without_rendering(monkeypatch, tmp_path):
     monkeypatch.setattr(editor, "_render_shot", lambda *args: (_ for _ in ()).throw(AssertionError("must reuse")))
 
     editor._render_or_reuse_shot(Shot(1, Path("image.png"), 0, 1), 0, 1080, 1920, clip, 30)
+
+
+def test_parallax_fallback_is_used_for_the_video_but_does_not_poison_depth_cache(monkeypatch, tmp_path):
+    from app.services import parallax, video_editor
+
+    editor = VideoEditor("ffmpeg", "ffprobe", tmp_path)
+    shot = Shot(1, tmp_path / "image.png", 0, 1, parallax=True, parallax_style="truck", render_key="depth")
+    depth_clip = tmp_path / "renders" / f"shot_001_depth_{video_editor.RENDER_VERSION}.mp4"
+    fallback_clip = depth_clip.with_suffix(".flat.mp4")
+    concat = depth_clip.parent / "concat.txt"
+    attempts = []
+
+    def render_depth(_image, _width, _height, _frames, target, **_):
+        attempts.append(target)
+        if len(attempts) == 1:
+            raise RuntimeError("depth model unavailable")
+        target.write_bytes(b"layered shot")
+
+    monkeypatch.setattr(parallax, "render", render_depth)
+    monkeypatch.setattr(video_editor, "_run", lambda command, *_args, **_kwargs: Path(command[-1]).write_bytes(b"flat encode"))
+    monkeypatch.setattr(editor, "require_tools", lambda: None)
+    monkeypatch.setattr(editor, "_valid_shot", lambda path, *_: path.is_file())
+    monkeypatch.setattr(editor, "validate", lambda _path, expected: expected)
+    render_args = dict(title="", shots=[shot], audio=tmp_path / "audio.wav", resolution="1920x1080", project_root=tmp_path)
+
+    editor.render(**render_args)
+    assert not shot.parallax_rendered and shot.parallax_error == "depth model unavailable"
+    assert fallback_clip.is_file() and not depth_clip.exists()
+    assert fallback_clip.name in concat.read_text(encoding="utf-8")
+
+    editor.render(**render_args)
+    assert shot.parallax_rendered and not shot.parallax_error
+    assert depth_clip.read_bytes() == b"layered shot"
+    assert depth_clip.name in concat.read_text(encoding="utf-8")
+
+    editor.render(**render_args)
+    assert len(attempts) == 2 and shot.parallax_rendered and not shot.parallax_error
 
 
 def test_a_complete_shot_is_kept_when_ffmpeg_is_interrupted_during_exit(monkeypatch, tmp_path):
@@ -58,8 +136,6 @@ def test_a_complete_shot_is_kept_when_ffmpeg_is_interrupted_during_exit(monkeypa
 
 
 def test_an_incomplete_interrupted_shot_still_fails_and_is_removed(monkeypatch, tmp_path):
-    import pytest
-
     editor = VideoEditor("ffmpeg", "ffprobe", tmp_path)
     clip = tmp_path / "shot_018.mp4"
 

@@ -201,19 +201,32 @@ GROQ_LIMITS = {"reasoning_effort": "low", "max_completion_tokens": 6000}  # keep
 class StoryAgent:
     _gemini_skip_until = 0.0  # monotonic time until which Gemini is skipped (shared by all agents) after it failed while a backup exists
 
-    def __init__(self, gemini_key: str, gemini_model: str, groq_key: str = "", groq_model: str = "") -> None:
+    def __init__(self, gemini_key: str, gemini_model: str, groq_key: str = "", groq_model: str = "", backup_models: list[str] | None = None) -> None:
         self.gemini_key = gemini_key
         self.gemini_model = gemini_model
         self.groq_key = groq_key
         self.groq_model = groq_model
+        self.backup_models = [m for m in (backup_models or []) if m and m != gemini_model]  # other Gemini models (each has its own free quota), tried before Groq
 
     def _json(self, system: str, user: str, schema: dict, *, temperature: float, timeout: int) -> str:
-        """Gemini first; when it is overloaded or out of quota, the same request goes to Groq (if a key is set)."""
+        """Gemini first, then the other Gemini models in `backup_models`; when every one is overloaded or out of quota, the same request goes to Groq (if a key is set)."""
+        if self.backup_models:
+            errors = []
+            for model in (self.gemini_model, *self.backup_models):
+                try:
+                    return self._gemini_json(system, user, schema, temperature=temperature, timeout=timeout, attempts=2, model=model)
+                except RuntimeError as exc:
+                    if "GEMINI_API_KEY is empty" in str(exc):
+                        raise
+                    errors.append(f"{model}: {str(exc)[:90]}")
+            if not self.groq_key:
+                daily = all("daily" in error.lower() or "per day" in error.lower() for error in errors)
+                raise RuntimeError(("Every Gemini model has used up its free daily quota" if daily else "Every Gemini model is overloaded right now") + " (" + "; ".join(errors) + ")")
         if self.groq_key and time.monotonic() < StoryAgent._gemini_skip_until:
             gemini_error: RuntimeError | None = RuntimeError("Gemini was overloaded a moment ago")
         else:
             try:
-                return self._gemini_json(system, user, schema, temperature=temperature, timeout=timeout, **({"attempts": 2} if self.groq_key else {}))
+                return self._gemini_json(system, user, schema, temperature=temperature, timeout=timeout, attempts=2 if self.groq_key else 4)
             except RuntimeError as exc:
                 if not self.groq_key or "GEMINI_API_KEY is empty" in str(exc):
                     raise
@@ -226,10 +239,10 @@ class StoryAgent:
             except RuntimeError as groq_error:
                 raise RuntimeError(f"Gemini failed ({gemini_error}); the Groq backup failed too ({groq_error})") from groq_error
 
-    def _gemini_json(self, system: str, user: str, schema: dict, *, temperature: float, timeout: int, attempts: int = 4) -> str:
+    def _gemini_json(self, system: str, user: str, schema: dict, *, temperature: float, timeout: int, attempts: int = 4, model: str = "") -> str:
         if not self.gemini_key:
             raise RuntimeError("GEMINI_API_KEY is empty. Create a key at aistudio.google.com and put it in .env")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model or self.gemini_model}:generateContent"
         schema_text = json.dumps(schema, ensure_ascii=False)
         use_schema_field = True
         last_detail = ""
